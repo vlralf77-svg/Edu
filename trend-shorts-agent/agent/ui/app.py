@@ -243,6 +243,8 @@ elif page == PAGES[3]:
         ("PIXABAY_API_KEY", "Pixabay 키 (무료 — 실사 영상, 이것 또는 Pexels 하나 필요)", "https://pixabay.com/api/docs/"),
         ("PEXELS_API_KEY", "Pexels 키 (무료 — 신규 발급이 중단돼 있을 수 있음)", "https://www.pexels.com/api/"),
         ("ELEVENLABS_API_KEY", "ElevenLabs 키 (음성)", "https://elevenlabs.io"),
+        ("NAVER_CLIENT_ID", "네이버 검색 API Client ID (무료 — 뉴스 원문 링크·본문으로 조사)", "https://developers.naver.com/apps"),
+        ("NAVER_CLIENT_SECRET", "네이버 검색 API Client Secret", "https://developers.naver.com/apps"),
         ("SLACK_WEBHOOK_URL", "Slack 웹훅 (선택, 알림)", "https://api.slack.com/messaging/webhooks"),
         ("TELEGRAM_BOT_TOKEN", "Telegram 봇 토큰 (선택, 알림)", "https://core.telegram.org/bots"),
         ("TELEGRAM_CHAT_ID", "Telegram 채팅 ID (선택)", ""),

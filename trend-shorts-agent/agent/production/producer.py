@@ -20,7 +20,7 @@ from .fonts import find_font, family_name
 from .subtitles import build_cues, write_ass, write_srt
 from .tts.base import TTSResult, Word, get_provider, to_wav, wav_duration
 from ..config import youtube_category
-from .visuals import VisualFetcher, cta_overlay, style_overlay, title_overlay  # noqa: F401
+from .visuals import VisualFetcher, cta_overlay, source_credit, style_overlay, title_overlay  # noqa: F401
 
 log = logging.getLogger(__name__)
 SCENE_GAP = 0.25   # 장면 사이 숨 고르기
@@ -155,6 +155,18 @@ def make_bgm(ctx, script: dict, duration: float, out_dir: Path) -> tuple[Path | 
     return path, meta
 
 
+def credit_text(script: dict) -> str:
+    """화면 출처 표기: '자료: 연합뉴스·KBS 외'."""
+    pubs = []
+    for d in script.get("source_details", []):
+        p = (d.get("publisher") or "").strip()
+        if p and p not in pubs and "news.google" not in p:
+            pubs.append(p)
+    if not pubs:
+        return ""
+    return "자료: " + "·".join(pubs[:2]) + (" 외" if len(pubs) > 2 else "")
+
+
 def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_style: str = "direct",
                       kids: bool = False) -> str:
     lines = [script.get("title", ""), ""]
@@ -162,7 +174,14 @@ def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_sty
         lines += ["👍 영상이 도움이 됐다면 좋아요와 구독, 🔔 알림 설정 부탁드려요!", ""]
     if kids:
         lines += ["👨‍👩‍👧 보호자와 함께 시청해 주세요.", ""]
-    lines += ["📚 출처"] + [f"- {u}" for u in script.get("sources", [])]
+    details = [d for d in script.get("source_details", []) if d.get("url")]
+    if details:
+        lines += ["📰 이 영상은 아래 기사를 참고해 제작했습니다"]
+        for d in details:
+            head = " ".join(x for x in (d.get("publisher", ""), f"「{d['title']}」" if d.get("title") else "") if x)
+            lines.append(f"- {head} {d['url']}".replace("-  ", "- "))
+    else:
+        lines += ["📚 출처"] + [f"- {u}" for u in script.get("sources", [])]
     credits = []
     for v in visuals:
         if v.get("source") == "wikimedia_commons":  # CC BY/BY-SA 는 저작자·라이선스 표기 의무
@@ -202,6 +221,7 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         starts, durs, words, total = build_narration(results, narration)
         # 2) 비주얼 + 상단 타이틀
         visuals, clips = [], []
+        credit = credit_text(script) if p.show_source_credit else ""
         fetcher = VisualFetcher(p.visual_sources, size, p.font_path, clients=stock_search,
                                 max_per_subject=p.commons_max_per_subject, max_clip_mb=p.max_clip_mb)
         for sc, dur in zip(scenes, durs):
@@ -211,6 +231,8 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             # 타이포그래피 카드는 화면 텍스트를 이미 크게 보여주므로 상단 타이틀 생략
             style_overlay(p.style, script.get("title", ""), sc.get("on_screen_text", ""), size, ov, p.font_path,
                           show_card=vis.get("kind") != "card")
+            if credit:
+                source_credit(ov, credit, p.font_path)
             if sc is scenes[-1] and s.script.cta_style != "none":  # 마지막 장면: 구독·좋아요(또는 인사) 그래픽
                 cta_overlay(ov, s.script.cta_style, p.font_path)
             clip = work / f"clip_{sc['idx']:02d}.mp4"

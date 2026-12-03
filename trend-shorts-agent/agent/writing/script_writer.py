@@ -75,6 +75,20 @@ def normalize_script(script: dict, topic_key: str, cps: float, allowed_sources: 
     return script
 
 
+def source_details(script: dict, research: dict | None) -> list[dict]:
+    """대본 출처 URL → 언론사·기사 제목 (설명란·화면 자막 표기용). 본문을 직접 읽은 기사를 앞에."""
+    research = research or {}
+    by_url = {s["url"]: s for s in research.get("sources", [])}
+    read = {a["url"] for a in research.get("articles", [])}
+    out = []
+    for u in script.get("sources", []):
+        s = by_url.get(u, {})
+        out.append({"url": u, "title": s.get("title", ""), "publisher": s.get("publisher", ""),
+                    "published": s.get("published_date", ""), "read_full": u in read})
+    out.sort(key=lambda d: not d["read_full"])
+    return out
+
+
 def cta_instruction(sc) -> str:
     if sc.cta_style == "direct":
         return f"마지막 장면 끝 문장은 반드시 시청자에게 좋아요와 구독을 부탁하는 말로 끝낸다 (예: \"{sc.cta_text}\")."
@@ -133,6 +147,7 @@ def write_for_topic(ctx, topic: Topic) -> dict:
                     f"직전 대본: {json.dumps(data.get('scenes', []), ensure_ascii=False)}\n")
         log.info("길이 재작성 %d/%d: %s (%d자)", attempt + 1, sc.max_rewrites, topic.title, n)
     script["length_ok"] = length_ok(script["char_count"], target)
+    script["source_details"] = source_details(script, topic.research)
     return script
 
 

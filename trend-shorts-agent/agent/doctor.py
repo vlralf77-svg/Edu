@@ -75,6 +75,7 @@ def run_checks(settings: Settings) -> list[Check]:
                         "설정됨" if has_stock else "없음",
                         "설정 탭에 Pixabay 키 입력 (무료: pixabay.com 가입 → pixabay.com/api/docs 페이지에 키 표시)"))
     key("PIXABAY_API_KEY", "Pixabay 키", "pixabay.com/api/docs", required=False)
+    key("NAVER_CLIENT_ID", "네이버 뉴스 검색 키 (원문 기사 링크·본문)", "developers.naver.com/apps", required=False)
     key("PEXELS_API_KEY", "Pexels 키", "pexels.com/api", required=False)
     tts = settings.production.tts_provider
     if tts == "elevenlabs":

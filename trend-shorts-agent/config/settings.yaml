@@ -37,7 +37,8 @@ llm:
   web_search_price_per_1k: 10.0
 
 research:
-  provider: auto              # auto(Gemini→news, Claude→llm) | news(구글 뉴스 RSS, 무료·키 불필요) | llm(AI 내장 웹 검색) | tavily | serper
+  provider: auto              # auto(네이버 키 있으면 naver, 없으면 Gemini→news / Claude→llm) | naver(네이버 뉴스, 원문 링크) | news(구글 뉴스 RSS) | llm | tavily | serper
+  read_full_articles: 3       # 주제마다 본문을 끝까지 읽을 기사 수
   searches_per_topic: 3
   min_sources: 2
 

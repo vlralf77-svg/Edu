@@ -75,9 +75,11 @@ def render_review(settings, box=None) -> None:
                 for f in j.get("fact_check", {}).get("flags", []):
                     st.warning(f"{f['type']}: {f['sentence']} — {f['note']}")
                 st.markdown(f"**신뢰도**: {topic.confidence or '-'}")
-                st.markdown("**출처**")
-                for u in j.get("sources", []):
-                    st.markdown(f"- {u}")
+                st.markdown("**📰 참고 기사**")
+                details = j.get("source_details") or [{"url": u} for u in j.get("sources", [])]
+                for dd in details:
+                    label = " · ".join(x for x in (dd.get("publisher"), dd.get("title")) if x) or dd["url"]
+                    st.markdown(f"- [{label}]({dd['url']})" + (" ✅ 본문 확인" if dd.get("read_full") else ""))
                 st.markdown("**근거 영상** (트렌드 파악용)")
                 for v in topic.videos[:5]:
                     st.markdown(f"- [{v.title}](https://youtu.be/{v.video_id}) · {v.view_count:,}회")

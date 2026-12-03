@@ -457,3 +457,16 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
                       fill=(255, 230, 80, 250), outline=(40, 30, 20, 255))
             d.text(((w - tw) / 2, y), text, font=f, fill=(40, 30, 20), stroke_width=2, stroke_fill=(255, 255, 255))
     img.save(out)
+
+
+def source_credit(overlay_path: Path, text: str, font_path: str = "") -> None:
+    """장면 오버레이에 작은 출처 표기 (제목 아래, 오른쪽 정렬, 반투명 바탕)."""
+    img = Image.open(overlay_path).convert("RGBA")
+    w, h = img.size
+    d = ImageDraw.Draw(img)
+    f = font(40, font_path)
+    tw = d.textlength(text, font=f)
+    x, y = w - tw - 48, int(h * 0.205)
+    d.rounded_rectangle((x - 18, y - 8, x + tw + 18, y + 56), 18, fill=(0, 0, 0, 120))
+    d.text((x, y), text, font=f, fill=(255, 255, 255, 235))
+    img.save(overlay_path)

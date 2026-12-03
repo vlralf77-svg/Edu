@@ -59,9 +59,10 @@ class LLMCfg(BaseModel):
 
 
 class ResearchCfg(BaseModel):
-    provider: Literal["auto", "news", "llm", "claude", "tavily", "serper"] = "auto"
+    provider: Literal["auto", "naver", "news", "llm", "claude", "tavily", "serper"] = "auto"
     # auto: Gemini 면 news(구글 뉴스 RSS, 무료·키 불필요), Claude 면 llm(내장 웹 검색)
     searches_per_topic: int = 3
+    read_full_articles: int = 3   # 주제마다 본문을 끝까지 읽을 기사 수 (원문 주소를 주는 네이버 뉴스일 때 효과적)
     min_sources: int = 2
 
 
@@ -97,6 +98,7 @@ class ProductionCfg(BaseModel):
     visual_sources: list[str] = Field(
         default_factory=lambda: ["wiki_lead", "commons", "pixabay_video", "pexels_video", "pixabay", "pexels"])
     commons_max_per_subject: int = 2
+    show_source_credit: bool = True   # 화면 위쪽에 '자료: 연합뉴스·KBS' 출처 표기
     max_clip_mb: float = 80
     burn_subtitles: bool = True
     subtitle_max_chars: int = 14

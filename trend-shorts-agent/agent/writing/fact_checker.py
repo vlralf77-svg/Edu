@@ -71,6 +71,8 @@ def check_script(ctx, topic: Topic, script: dict) -> tuple[dict, list[dict]]:
     checked = normalize_script(checked, topic.key, sc.chars_per_second, allowed)
     from .script_writer import ensure_cta
     checked = normalize_script(ensure_cta(checked, sc), topic.key, sc.chars_per_second, allowed)
+    from .script_writer import source_details
+    checked["source_details"] = source_details(checked, topic.research)
     flags = list(data.get("flags", [])) + rule_flags(" ".join(s["narration"] for s in checked["scenes"]))
     if topic.confidence == "low":
         flags.append({"type": "low_confidence", "sentence": "", "note": "출처 2개 미만 또는 출처 간 모순"})

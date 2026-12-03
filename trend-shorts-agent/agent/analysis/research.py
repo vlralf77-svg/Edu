@@ -129,14 +129,88 @@ class NewsRSSSearch(_HTTPSearch):
         return out[:8]
 
 
+PUBLISHERS = {
+    "yna.co.kr": "연합뉴스", "yonhapnewstv.co.kr": "연합뉴스TV", "kbs.co.kr": "KBS", "imbc.com": "MBC",
+    "sbs.co.kr": "SBS", "jtbc.co.kr": "JTBC", "ytn.co.kr": "YTN", "chosun.com": "조선일보", "joongang.co.kr": "중앙일보",
+    "donga.com": "동아일보", "hani.co.kr": "한겨레", "khan.co.kr": "경향신문", "hankookilbo.com": "한국일보",
+    "mk.co.kr": "매일경제", "hankyung.com": "한국경제", "sedaily.com": "서울경제", "mt.co.kr": "머니투데이",
+    "newsis.com": "뉴시스", "news1.kr": "뉴스1", "edaily.co.kr": "이데일리", "etnews.com": "전자신문",
+    "zdnet.co.kr": "지디넷코리아", "korea.kr": "정책브리핑", "nocutnews.co.kr": "노컷뉴스", "ohmynews.com": "오마이뉴스",
+    "sportschosun.com": "스포츠조선", "sports.khan.co.kr": "스포츠경향", "osen.co.kr": "OSEN", "xportsnews.com": "엑스포츠뉴스",
+    "news.naver.com": "네이버뉴스",
+}
+
+
+def publisher_of(url: str) -> str:
+    host = urlparse(url).netloc.lower().removeprefix("www.").removeprefix("m.")
+    for dom, name in PUBLISHERS.items():
+        if host == dom or host.endswith("." + dom):
+            return name
+    return host
+
+
+class NaverNewsSearch(_HTTPSearch):
+    """네이버 뉴스 검색 API (무료, 하루 25,000회) — 언론사 '원문 기사 주소'를 바로 준다.
+    키 발급: https://developers.naver.com/apps → 애플리케이션 등록 → 사용 API '검색' → Client ID / Secret"""
+
+    def __init__(self, http: httpx.Client | None = None):
+        self.http = http or httpx.Client(timeout=20)
+
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10), reraise=True)
+    def search(self, query: str) -> list[dict]:
+        import html as _html
+        import re as _re
+        r = self.http.get("https://openapi.naver.com/v1/search/news.json",
+                          params={"query": query, "display": 10, "sort": "sim"},
+                          headers={"X-Naver-Client-Id": env("NAVER_CLIENT_ID"),
+                                   "X-Naver-Client-Secret": env("NAVER_CLIENT_SECRET")})
+        r.raise_for_status()
+        out = []
+        for it in r.json().get("items", []):
+            url = it.get("originallink") or it.get("link", "")
+            clean = lambda t: _html.unescape(_re.sub(r"<[^>]+>", "", t or ""))  # noqa: E731
+            out.append({"url": url, "title": clean(it.get("title")), "snippet": clean(it.get("description"))[:300],
+                        "date": it.get("pubDate", ""), "publisher": publisher_of(url),
+                        "naver_link": it.get("link", "")})
+        return out
+
+
 def resolve_provider(settings) -> str:
     p = settings.research.provider
-    if p == "auto":  # Gemini 무료 등급은 구글 검색 한도가 매우 작아 뉴스 RSS 사용
+    if p == "auto":
+        if env("NAVER_CLIENT_ID") and env("NAVER_CLIENT_SECRET"):
+            return "naver"          # 원문 기사 주소를 바로 주는 네이버 뉴스 우선
+        # Gemini 무료 등급은 구글 검색 한도가 매우 작아 구글 뉴스 RSS 사용
         return "llm" if settings.llm.provider == "claude" else "news"
     return p
 
 
-def research_topic(ctx, topic: dict, searcher: _HTTPSearch | None = None) -> dict:
+def enrich_with_articles(results: list[dict], n: int = 3, fetch=None) -> list[dict]:
+    """상위 기사 n건은 본문 전체를 읽어 사실을 풍부하게 + 정확한 제목·언론사 확보. 성공한 기사 목록 반환."""
+    from .article import ArticleError, fetch_article
+    fetch = fetch or fetch_article
+    used = []
+    for r in results:
+        if len(used) >= n:
+            break
+        if "news.google.com" in r["url"]:  # 구글 뉴스 중계 주소는 본문을 읽을 수 없음
+            continue
+        try:
+            art = fetch(r["url"])
+        except (ArticleError, httpx.HTTPError, ValueError) as e:
+            log.debug("기사 본문 읽기 실패 %s: %s", r["url"], e)
+            continue
+        r["snippet"] = (art.get("text") or r.get("snippet", ""))[:1500].replace("\n", " / ")
+        r["title"] = art.get("title") or r["title"]
+        r["publisher"] = r.get("publisher") if r.get("publisher") and "." not in r.get("publisher", "") \
+            else (art.get("publisher") or r.get("publisher", ""))
+        r["date"] = art.get("published") or r.get("date", "")
+        r["fetched"] = True
+        used.append({"url": r["url"], "title": r["title"], "publisher": r["publisher"], "published": r["date"]})
+    return used
+
+
+def research_topic(ctx, topic: dict, searcher: _HTTPSearch | None = None, fetch=None) -> dict:
     s = ctx.settings
     titles = "\n".join(f"- {v.title}" for v in topic.get("_videos", [])) or "-"
     provider = resolve_provider(s)
@@ -155,7 +229,8 @@ def research_topic(ctx, topic: dict, searcher: _HTTPSearch | None = None) -> dic
             provider = "news"
 
     if searcher is None:
-        searcher = {"tavily": TavilySearch, "serper": SerperSearch}.get(provider, NewsRSSSearch)()
+        searcher = {"tavily": TavilySearch, "serper": SerperSearch, "naver": NaverNewsSearch}.get(
+            provider, NewsRSSSearch)()
     queries = [topic["title"]] + [f"{topic['title']} {a}" for a in topic.get("angle_ideas", [])]
     if provider in ("tavily", "serper"):
         queries.insert(1, f"{topic['title']} 공식 발표")
@@ -171,12 +246,27 @@ def research_topic(ctx, topic: dict, searcher: _HTTPSearch | None = None) -> dic
     if not results:
         return finalize({"sources": [], "key_facts": [], "contradictions": [], "confidence": "low"},
                         s.research.min_sources, set())
+    articles = enrich_with_articles(results, s.research.read_full_articles, fetch)
+    results.sort(key=lambda r: not r.get("fetched"))   # 본문을 읽은 기사를 앞에
     urls = {r["url"] for r in results}
     lines = "\n".join(f"- [{r['date']}] {r.get('publisher', '')} | {r['title']} ({r['url']}): {r['snippet']}"
                       for r in results)
     prompt = load_prompt("research_summarize", topic=topic["title"], summary=topic["summary"], results=lines)
     data, _ = ctx.llm.complete_json(prompt, schema=RESEARCH_SCHEMA)
-    return finalize(data, s.research.min_sources, urls)
+    data = finalize(data, s.research.min_sources, urls)
+    data["articles"] = articles
+    return attach_publishers(data, results)
+
+
+def attach_publishers(data: dict, results: list[dict]) -> dict:
+    """출처마다 언론사·제목을 검색 결과 기준으로 정확히 채움 (AI 가 적은 값보다 우선)."""
+    by_url = {r["url"]: r for r in results}
+    for src in data.get("sources", []):
+        r = by_url.get(src["url"])
+        if r:
+            src["publisher"] = r.get("publisher") or src.get("publisher", "")
+            src["title"] = r.get("title") or src.get("title", "")
+    return data
 
 
 def research(ctx, limit: int | None = None) -> dict[str, dict]:
@@ -216,7 +306,8 @@ def research_from_article(ctx, art: dict, searcher: _HTTPSearch | None = None) -
                 "snippet": (art.get("description", "") + " / " + art.get("text", "")).replace("\n", " / ")[:3500]}]
     provider = resolve_provider(s)
     if searcher is None:
-        searcher = {"tavily": TavilySearch, "serper": SerperSearch}.get(provider, NewsRSSSearch)()
+        searcher = {"tavily": TavilySearch, "serper": SerperSearch, "naver": NaverNewsSearch}.get(
+            provider, NewsRSSSearch)()
     try:
         for r in searcher.search(art["title"][:60]):
             if r["url"] != art["url"] and len(results) < 9:
@@ -233,4 +324,6 @@ def research_from_article(ctx, art: dict, searcher: _HTTPSearch | None = None) -
         data["sources"].insert(0, {"url": art["url"], "title": art["title"], "publisher": art.get("publisher", ""),
                                    "published_date": art.get("published", ""), "facts": data.get("key_facts", [])[:3]})
     data["origin_article"] = art["url"]
-    return data
+    data["articles"] = [{"url": art["url"], "title": art["title"], "publisher": art.get("publisher", ""),
+                         "published": art.get("published", "")}]
+    return attach_publishers(data, results)
