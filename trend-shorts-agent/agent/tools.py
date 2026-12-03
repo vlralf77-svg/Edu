@@ -114,11 +114,38 @@ def ensure_package(pip_name: str, import_name: str) -> None:
         os.path.expanduser("~/.cargo/bin/uv.exe"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "uv", "uv.exe"))
         if os.path.exists(p)), None)
     if uv:
-        r = subprocess.run([uv, "pip", "install", "--python", sys.executable, *pip_name.split()],
-                           capture_output=True, text=True)
+        r = run_text([uv, "pip", "install", "--python", sys.executable, *pip_name.split()])
     else:  # uv 를 못 찾으면 파이썬 기본 pip (uv 로 만든 환경엔 pip 이 없을 수 있어 먼저 준비)
-        subprocess.run([sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True, text=True)
-        r = subprocess.run([sys.executable, "-m", "pip", "install", *pip_name.split()], capture_output=True, text=True)
+        run_text([sys.executable, "-m", "ensurepip", "--upgrade"])
+        r = run_text([sys.executable, "-m", "pip", "install", *pip_name.split()])
     importlib.invalidate_caches()
     if r.returncode != 0:
         raise RuntimeError(f"'{pip_name}' 자동 설치 실패 — install_windows.bat 를 다시 실행하세요.\n{r.stderr[-500:]}")
+
+
+def decode_output(data: bytes | None) -> str:
+    """외부 프로그램 출력 해독: UTF-8 → (한국어 Windows) CP949 → 깨진 글자는 대체. 절대 None 을 돌려주지 않음."""
+    if not data:
+        return ""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or (len(data) > 3 and data[1:2] == b"\x00" and data[3:4] == b"\x00"):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    for enc in ("utf-8", "cp949", "mbcs"):
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def run_text(cmd: list[str], **kw):
+    """subprocess.run(text=True) 대신 사용 — 한국어 Windows 명령(schtasks 등) 출력도 안전하게 문자열로."""
+    import subprocess
+    kw.pop("text", None)
+    kw.setdefault("capture_output", True)
+    r = subprocess.run(cmd, **kw)
+    r.stdout = decode_output(r.stdout) if isinstance(r.stdout, (bytes, type(None))) else r.stdout
+    r.stderr = decode_output(r.stderr) if isinstance(r.stderr, (bytes, type(None))) else r.stderr
+    return r

@@ -46,3 +46,28 @@ def test_describe_error_names_missing_program():
     except FileNotFoundError as e:
         msg = describe_error(e)
     assert "no-such-program-xyz" in msg and "외부 프로그램" in msg and "버전" in msg
+
+
+def test_decode_output_korean_windows():
+    from agent.tools import decode_output
+    ko = "작업 이름: \\TrendShortsAgent\n상태: 준비"
+    assert decode_output(ko.encode("cp949")) == ko          # 한국어 Windows 명령 출력
+    assert decode_output(ko.encode("utf-8")) == ko
+    assert decode_output(ko.encode("utf-16")) == ko
+    assert decode_output(None) == "" and decode_output(b"") == ""
+
+
+def test_schedule_status_never_crashes(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    from agent import scheduler
+    monkeypatch.setattr(scheduler, "IS_WINDOWS", True)
+    # schtasks 가 CP949 로 출력 → 예전엔 stdout 이 None 이 되어 .strip() 에서 오류
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout="작업 이름: TrendShortsAgent".encode("cp949"), stderr=None))
+    assert "TrendShortsAgent" in scheduler.schedule_status()
+
+    def boom(*a, **k):
+        raise ValueError("이상한 오류")
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert scheduler.schedule_status() is None

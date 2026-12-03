@@ -220,7 +220,8 @@ def crontab_line(settings: Settings, project_dir: Path, python: str = ".venv/bin
 
 
 def _read_crontab() -> str:
-    r = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    from .tools import run_text
+    r = run_text(["crontab", "-l"])
     return r.stdout if r.returncode == 0 else ""
 
 
@@ -231,7 +232,10 @@ def install_schedule(settings: Settings | None = None, project: Path = PROJECT_R
         daily_bat = project / "data" / "run_daily_job.bat"
         daily_bat.write_text(windows_job_bat(project, False), encoding="utf-8")
         for cmd in windows_commands(settings, daily_bat):
-            subprocess.run(cmd, check=True, capture_output=True)
+            from .tools import run_text
+            r = run_text(cmd)
+            if r.returncode != 0:  # 실패 이유를 한글 그대로 보여주기
+                raise RuntimeError(f"작업 스케줄러 등록 실패: {(r.stderr or r.stdout).strip()}")
         # 놓친 날 보충: 로그인할 때 '예정 시각이 지났고 아직 안 돌았으면' 실행 (관리자 권한 불필요)
         startup = windows_startup_dir()
         startup.mkdir(parents=True, exist_ok=True)
@@ -256,12 +260,13 @@ def schedule_status() -> str | None:
     """등록돼 있으면 설명 문자열, 아니면 None."""
     try:
         if IS_WINDOWS:
-            r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"], capture_output=True,
-                               text=True)
+            from .tools import run_text
+            r = run_text(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"])
             return r.stdout.strip() if r.returncode == 0 else None
         cur = _read_crontab()
         if CRON_BEGIN in cur:
             return cur[cur.index(CRON_BEGIN): cur.index(CRON_END) + len(CRON_END)]
-    except OSError:
+    except Exception:  # noqa: BLE001  상태 확인 실패로 화면이 멈추지 않게
+        log.warning("자동 실행 상태 확인 실패", exc_info=True)
         return None
     return None

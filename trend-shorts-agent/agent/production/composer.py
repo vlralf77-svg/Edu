@@ -16,9 +16,8 @@ SR = 44100
 
 
 def run_ffmpeg(args: list[str]) -> None:
-    from ..tools import tool
-    proc = subprocess.run([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", *args], capture_output=True,
-                          text=True)
+    from ..tools import run_text, tool
+    proc = run_text([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", *args])
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg 실패: {proc.stderr[-1500:]}")
 
@@ -206,14 +205,14 @@ def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None
 
 
 def probe(path: Path) -> dict:
-    from ..tools import tool
-    out = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
-                          "-of", "json", str(path)], capture_output=True, text=True, check=True).stdout
+    from ..tools import run_text, tool
+    out = run_text([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+                    "-of", "json", str(path)], check=True).stdout
     data = json.loads(out)
     v = next((s for s in data["streams"] if s["codec_type"] == "video"), {})
     has_audio = any(s["codec_type"] == "audio" for s in data["streams"])
-    vd = subprocess.run([tool("ffmpeg"), "-hide_banner", "-i", str(path), "-af", "volumedetect", "-vn", "-f", "null", "-"],
-                        capture_output=True, text=True).stderr
+    vd = run_text([tool("ffmpeg"), "-hide_banner", "-i", str(path), "-af", "volumedetect", "-vn", "-f", "null",
+                   "-"]).stderr
     mx = re.search(r"max_volume: (-?[\d.]+) dB", vd)
     mean = re.search(r"mean_volume: (-?[\d.]+) dB", vd)
     return {"duration": float(data["format"]["duration"]), "width": v.get("width"), "height": v.get("height"),
