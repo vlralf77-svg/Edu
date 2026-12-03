@@ -201,6 +201,7 @@ elif page == PAGES[2]:
                     if st.button("📂 폴더 열기", key=f"of{prod.id}"):
                         open_folder(vp.parent)
                     meta = vp.parent / "meta.json"
+                    m = {}
                     if meta.exists():
                         import json
                         m = json.loads(meta.read_text(encoding="utf-8"))
@@ -215,6 +216,10 @@ elif page == PAGES[2]:
                     else:
                         from agent.publish.youtube_upload import client_secret_path, token_path
                         ready_yt = client_secret_path().exists()
+                        if m.get("preview_only"):
+                            st.error("🚫 저작권 미확인 기사 사진이 들어간 **미리보기 영상**이라 업로드할 수 없습니다. "
+                                     "설정 ▸ 기사 사진 사용을 '공공누리만'으로 바꾸고 다시 제작하세요.")
+                            ready_yt = False
                         if st.button("📤 YouTube 에 비공개로 자동 업로드", key=f"up{prod.id}", disabled=not ready_yt,
                                      help=None if ready_yt else "⚙️ 설정 ▸ YouTube 업로드 에서 먼저 연결하세요"):
                             start_job("publish", ["publish", "--production-id", str(prod.id)])
@@ -340,6 +345,11 @@ elif page == PAGES[3]:
             rprov = st.selectbox("웹 조사 방식", list(RP), index=list(RP).index(s.research.provider)
                                  if s.research.provider in RP else 0, format_func=RP.get)
             notify_on = st.toggle("Slack/Telegram 알림 보내기", s.notify.enabled)
+            ART = {"kogl_only": "공공누리 제1유형 사진만 (업로드 가능, 출처 표기)",
+                   "preview": "모든 기사 사진 — 미리보기 (워터마크·업로드 금지)", "off": "사용 안 함"}
+            art_mode = st.selectbox("📷 기사 사진 사용", list(ART), index=list(ART).index(s.production.article_images)
+                                    if s.production.article_images in ART else 0, format_func=ART.get,
+                                    help="언론사 사진은 저작권이 있어 미리보기로만 확인하세요")
             STY = {"classic": "기본 (상단 제목 + 문장 자막)", "dynamic": "요즘 숏츠 (제목 띠·큰 단어 자막·효과음·진행 막대)"}
             gstyle = st.selectbox("일반 영상 화면 스타일", list(STY), index=list(STY).index(s.production.style)
                                   if s.production.style in STY else 0, format_func=STY.get)
@@ -356,7 +366,7 @@ elif page == PAGES[3]:
                 "llm": {"provider": provider, "gemini_model": gmodel.strip(), "model": model}, "schedule": {"run_at": run_at.strftime("%H:%M")},
                 "review": {"require_approval": approval, "auto_produce_top_n": int(auto_n)},
                 "production": {"tts_provider": tts, "voice_id": voice.strip(), "visual_sources": vis,
-                               "edge_voice": evoice, "style": gstyle},
+                               "edge_voice": evoice, "style": gstyle, "article_images": art_mode},
                 "collect": {"category_ids": cats, "exclude_keywords": [x.strip() for x in excl.split(",") if x.strip()]},
                 "notify": {"enabled": notify_on},
                 "research": {"provider": rprov},

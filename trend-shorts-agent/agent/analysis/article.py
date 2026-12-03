@@ -21,6 +21,12 @@ BODY_HINT = re.compile(r"(article|news[_-]?body|newsct|art_txt|article[_-]?body|
                        r"story|view[_-]?con|news[_-]?view|articletxt)", re.I)
 
 
+IMG_SKIP = re.compile(r"(logo|icon|banner|btn|button|sprite|/ad[s/_-]|advert|profile|reporter|byline|thumb_?s|emoji|"
+                      r"blank|spacer|pixel|tracking|share|sns|kakao|facebook|twitter)", re.I)
+# 공공누리 제1유형(출처표시 — 상업 이용·변경 가능) 표시가 있는 페이지 (정책브리핑 등 공공기관)
+KOGL1 = re.compile(r"(공공누리\s*제?\s*1\s*유형|img_opentype01|opentype_?01|kogl[_-]?type[_-]?1|codeType1)", re.I)
+
+
 class ArticleError(RuntimeError):
     pass
 
@@ -36,6 +42,7 @@ class _Parser(HTMLParser):
         self._buf: list[str] = []
         self._body_depth: list[int] = []
         self._depth = 0
+        self.images: list[tuple[bool, str, str]] = []   # (본문 안인지, 주소, alt)
 
     def _flush(self):
         t = " ".join("".join(self._buf).split())
@@ -50,6 +57,10 @@ class _Parser(HTMLParser):
             if k and a.get("content"):
                 self.meta.setdefault(k, a["content"])
             return
+        if tag == "img":
+            src = a.get("data-src") or a.get("data-original") or a.get("data-lazy-src") or a.get("src") or ""
+            if src and not src.startswith("data:"):
+                self.images.append((bool(self._body_depth), src, a.get("alt") or ""))
         if tag in ("br", "img", "hr", "input", "link"):
             if tag == "br":
                 self._flush()
@@ -101,8 +112,20 @@ def extract(html_text: str, url: str = "") -> dict:
         seen.add(t)
         lines.append(t)
     text = "\n".join(lines)[:6000]
+    from urllib.parse import urljoin
+    imgs, seen_img = [], set()
+    cands = ([m["og:image"]] if m.get("og:image") else []) + [s for inside, s, _ in p.images if inside]
+    for src in cands:
+        full = urljoin(url, src.strip())
+        low = full.lower()
+        if full in seen_img or IMG_SKIP.search(low) or low.split("?")[0].endswith((".gif", ".svg")):
+            continue
+        seen_img.add(full)
+        imgs.append(full)
     return {
         "url": url,
+        "images": imgs[:8],
+        "image_license": "kogl1" if KOGL1.search(html_text) else "",
         "title": _html.unescape(title),
         "description": _html.unescape(m.get("og:description") or m.get("description") or ""),
         "publisher": m.get("og:site_name") or urlparse(url).netloc.removeprefix("www."),

@@ -234,3 +234,12 @@ def validate(info: dict, max_seconds: float, size: tuple[int, int]) -> list[str]
     elif info["mean_volume_db"] is not None and info["mean_volume_db"] < -50:
         errs.append(f"오디오가 거의 무음 (mean {info['mean_volume_db']} dB)")
     return errs
+
+
+def apply_watermark(video: Path, png: Path) -> None:
+    tmp = video.with_name(video.stem + "_wm.mp4")
+    run_ffmpeg(["-i", str(video), "-loop", "1", "-i", str(png), "-filter_complex",
+                "[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v]", "-map", "[v]", "-map", "0:a",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart",
+                str(tmp)])
+    tmp.replace(video)

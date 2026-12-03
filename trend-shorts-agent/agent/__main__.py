@@ -166,6 +166,10 @@ def publish(production_id: int = typer.Option(..., "--production-id"), privacy: 
     if not prod or prod.status != "produced":
         raise typer.Exit(f"production {production_id} 은 업로드 가능한 상태가 아닙니다")
     vid = Path(prod.video_path)
+    meta_file = vid.parent / "meta.json"
+    if meta_file.exists() and json.loads(meta_file.read_text(encoding="utf-8")).get("preview_only"):
+        raise typer.Exit("이 영상은 저작권 미확인 기사 사진이 들어간 '미리보기' 영상이라 업로드할 수 없습니다. "
+                         "설정에서 기사 사진 사용을 '공공누리만' 으로 바꾸고 다시 제작하세요.")
     yt_id = upload(vid, vid.parent / "meta.json", privacy or st.publish.privacy)
     prod.youtube_id, prod.status = yt_id, "uploaded"
     s.commit()

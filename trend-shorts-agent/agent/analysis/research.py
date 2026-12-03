@@ -206,7 +206,8 @@ def enrich_with_articles(results: list[dict], n: int = 3, fetch=None) -> list[di
             else (art.get("publisher") or r.get("publisher", ""))
         r["date"] = art.get("published") or r.get("date", "")
         r["fetched"] = True
-        used.append({"url": r["url"], "title": r["title"], "publisher": r["publisher"], "published": r["date"]})
+        used.append({"url": r["url"], "title": r["title"], "publisher": r["publisher"], "published": r["date"],
+                     "images": art.get("images", [])[:6], "image_license": art.get("image_license", "")})
     return used
 
 
@@ -325,5 +326,6 @@ def research_from_article(ctx, art: dict, searcher: _HTTPSearch | None = None) -
                                    "published_date": art.get("published", ""), "facts": data.get("key_facts", [])[:3]})
     data["origin_article"] = art["url"]
     data["articles"] = [{"url": art["url"], "title": art["title"], "publisher": art.get("publisher", ""),
-                         "published": art.get("published", "")}]
+                         "published": art.get("published", ""), "images": art.get("images", [])[:6],
+                         "image_license": art.get("image_license", "")}]
     return attach_publishers(data, results)

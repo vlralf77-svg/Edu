@@ -155,6 +155,21 @@ def make_bgm(ctx, script: dict, duration: float, out_dir: Path) -> tuple[Path | 
     return path, meta
 
 
+def article_images(script_row, mode: str) -> list[dict]:
+    """대본의 조사 자료에서 기사 사진 목록. kogl_only: 공공누리 제1유형만 / preview: 전부 / off: 없음."""
+    if mode == "off":
+        return []
+    research = (script_row.topic.research if script_row.topic else None) or {}
+    out = []
+    for a in research.get("articles", []):
+        lic = a.get("image_license", "")
+        if mode == "kogl_only" and lic != "kogl1":
+            continue
+        for u in a.get("images", []):
+            out.append({"url": u, "article_url": a["url"], "publisher": a.get("publisher", ""), "license": lic})
+    return out
+
+
 def credit_text(script: dict) -> str:
     """화면 출처 표기: '자료: 연합뉴스·KBS 외'."""
     pubs = []
@@ -186,6 +201,8 @@ def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_sty
     for v in visuals:
         if v.get("source") == "wikimedia_commons":  # CC BY/BY-SA 는 저작자·라이선스 표기 의무
             c = f"\"{v.get('title', '').removeprefix('File:')}\" by {v.get('author')}, {v.get('license')}, via Wikimedia Commons {v.get('page', '')}"
+        elif v.get("source") == "article":
+            c = f"사진: {v.get('author', '')} — {v.get('license', '')} (원문 {v.get('page', '')})"
         elif v.get("source") in ("pexels", "pixabay"):
             c = f"{v['source'].capitalize()} — {v.get('author', '')} {v.get('page', '')}"
         else:
@@ -224,6 +241,9 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         credit = credit_text(script) if p.show_source_credit else ""
         fetcher = VisualFetcher(p.visual_sources, size, p.font_path, clients=stock_search,
                                 max_per_subject=p.commons_max_per_subject, max_clip_mb=p.max_clip_mb)
+        fetcher.article_images = article_images(script_row, p.article_images)
+        if fetcher.article_images:
+            log.info("기사 사진 %d장 사용 (%s)", len(fetcher.article_images), p.article_images)
         for sc, dur in zip(scenes, durs):
             ov = work / f"title_{sc['idx']:02d}.png"
             vis = fetcher.fetch(sc, work / f"scene_{sc['idx']:02d}", dur)
@@ -267,6 +287,12 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         font_file, _ = find_font(p.font_path)
         composer.finalize(video_only, mix, final, total, ass, font_file.parent, p.fps,
                           progress_bar=p.style == "dynamic", size=size)
+        preview_only = any(v.get("preview_only") for v in visuals)
+        if preview_only:  # 저작권 미확인 기사 사진 → 미리보기 표시
+            from .visuals import preview_watermark
+            wm = work / "watermark.png"
+            preview_watermark(size, wm, p.font_path)
+            composer.apply_watermark(final, wm)
         # 6) 메타
         meta = {
             "title": script.get("title", ""),
@@ -281,6 +307,7 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             "category_id": youtube_category(s),
             "profile": s.profile,
             "style": p.style,
+            "preview_only": preview_only,
             "script_id": script_row.id,
         }
         (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

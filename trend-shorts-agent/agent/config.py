@@ -99,6 +99,8 @@ class ProductionCfg(BaseModel):
         default_factory=lambda: ["wiki_lead", "commons", "pixabay_video", "pexels_video", "pixabay", "pexels"])
     commons_max_per_subject: int = 2
     show_source_credit: bool = True   # 화면 위쪽에 '자료: 연합뉴스·KBS' 출처 표기
+    # 기사 사진: kogl_only(공공누리 제1유형만, 업로드 가능) | preview(모든 기사 사진, 워터마크·업로드 금지) | off
+    article_images: str = "kogl_only"
     max_clip_mb: float = 80
     burn_subtitles: bool = True
     subtitle_max_chars: int = 14

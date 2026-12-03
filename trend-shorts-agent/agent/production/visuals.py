@@ -288,11 +288,14 @@ class VisualFetcher:
         self.max_clip_mb = max_clip_mb
         self.used: set[str] = set()
         self.subject_count: dict[str, int] = {}
+        self.article_images: list[dict] = []   # producer 가 채움: [{url, article_url, publisher, license}]
 
     def client(self, name: str):
         if name not in self.clients:
             if name == "commons":
                 self.clients[name] = CommonsSearch()
+            elif name == "_article":
+                self.clients[name] = _Client()
             elif name == "wiki_lead":
                 self.clients[name] = WikiLeadImage()
             elif "_video" in name:
@@ -350,6 +353,24 @@ class VisualFetcher:
             out = base.with_suffix(".jpg")
             fit_with_blur(Image.open(user), self.size).save(out, quality=92)
             return {"source": "user", "kind": "image", "path": str(out), "license": "사용자 제공(권리 보유 확인)"}
+        while self.article_images:  # 기사 사진은 장면 순서대로 먼저 사용
+            a = self.article_images.pop(0)
+            try:
+                r = self.client("_article").http.get(a["url"], headers={"Referer": a["article_url"],
+                                                                          "User-Agent": "Mozilla/5.0"})
+                r.raise_for_status()
+                img = Image.open(io.BytesIO(r.content))
+                if min(img.size) < 360:
+                    continue
+                out = base.with_suffix(".jpg")
+                fit_with_blur(img, self.size).save(out, quality=92)
+                kogl = a.get("license") == "kogl1"
+                return {"source": "article", "kind": "image", "path": str(out), "url": a["url"],
+                        "page": a["article_url"], "author": a.get("publisher", ""),
+                        "license": "공공누리 제1유형(출처표시)" if kogl else "미리보기 전용 — 저작권 미확인",
+                        "preview_only": not kogl}
+            except Exception as e:  # noqa: BLE001
+                log.debug("기사 사진 실패 %s: %s", a.get("url"), e)
         for source in self.sources:
             try:
                 got = self._try(source, scene, base, duration)
@@ -470,3 +491,17 @@ def source_credit(overlay_path: Path, text: str, font_path: str = "") -> None:
     d.rounded_rectangle((x - 18, y - 8, x + tw + 18, y + 56), 18, fill=(0, 0, 0, 120))
     d.text((x, y), text, font=f, fill=(255, 255, 255, 235))
     img.save(overlay_path)
+
+
+def preview_watermark(size: tuple[int, int], out: Path, font_path: str = "") -> None:
+    """기사 사진 미리보기 영상 표시: 가운데 붉은 띠 '미리보기 · 업로드 금지'."""
+    w, h = size
+    img = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    y = int(h * 0.48)
+    d.rectangle((0, y, w, y + 150), fill=(200, 20, 20, 150))
+    for text, yy, sz in (("미리보기 · 업로드 금지", y + 12, 64), ("기사 사진 저작권 미확인", y + 88, 44)):
+        f = font(sz, font_path)
+        tw = d.textlength(text, font=f)
+        d.text(((w - tw) / 2, yy), text, font=f, fill=(255, 255, 255, 230))
+    img.save(out)
