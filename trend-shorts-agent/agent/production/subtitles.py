@@ -66,6 +66,7 @@ STYLE_SUB = {  # 스타일별 자막 모양: (한 줄 최대 글자, 글자 크�
     "classic": (14, 92, 0.22),
     "dynamic": (7, 124, 0.30),   # 한두 단어씩 크게 툭툭
     "cartoon": (12, 96, 0.20),   # 말풍선 상자
+    "frame": (26, 70, 0.185),    # 영상 아래 검은 상자, 최대 2줄 (영상과 안 겹침)
 }
 _NUM = re.compile(r"(\d[\d,.:%]*\S*)")
 
@@ -73,6 +74,15 @@ _NUM = re.compile(r"(\d[\d,.:%]*\S*)")
 def _highlight(text: str) -> str:
     """숫자(점수·기록)는 노란색으로 강조 (ASS 색상은 BGR)."""
     return _NUM.sub(lambda m: "{\\c&H0000D4FF&}" + m.group(1) + "{\\c&H00FFFFFF&}", text)
+
+
+def _two_lines(text: str) -> str:
+    """13자 넘으면 가운데에 가까운 띄어쓰기에서 두 줄로."""
+    if len(text) <= 13 or " " not in text:
+        return text
+    mid = len(text) / 2
+    cut = min((i for i, ch in enumerate(text) if ch == " "), key=lambda i: abs(i - mid))
+    return text[:cut] + "\\N" + text[cut + 1:]
 
 
 def write_ass(cues: list[Cue], path: Path, font_family: str, size: tuple[int, int], style: str = "classic") -> None:
@@ -86,7 +96,11 @@ def write_ass(cues: list[Cue], path: Path, font_family: str, size: tuple[int, in
         ss, cs = divmod(cs, 100)
         return f"{hh}:{mm:02d}:{ss:02d}.{cs:02d}"
 
-    if style == "cartoon":  # 노란 말풍선 상자 + 진한 글씨 (BorderStyle 3 = 상자)
+    if style == "frame":  # 검은 반투명 상자 + 흰 글씨, 긴 자막은 두 줄로
+        style_line = (f"Style: Default,{font_family},{fsize},&H00FFFFFF,&H00FFFFFF,&H20000000,&H00000000,-1,0,0,0,"
+                      f"100,100,0,0,3,16,0,2,90,90,{int(h * margin)},1")
+        fmt = _two_lines
+    elif style == "cartoon":  # 노란 말풍선 상자 + 진한 글씨 (BorderStyle 3 = 상자)
         style_line = (f"Style: Default,{font_family},{fsize},&H00281E14,&H00281E14,&H0050E6FF,&H64000000,-1,0,0,0,"
                       f"100,100,0,0,3,18,0,2,80,80,{int(h * margin)},1")
         fmt = str

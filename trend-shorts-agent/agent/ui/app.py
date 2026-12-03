@@ -115,7 +115,7 @@ if page == PAGES[0]:
     if cartoon != (settings.kids.style == "cartoon"):
         save_local_settings({"kids": {"style": "cartoon" if cartoon else "classic"}})
         st.rerun()
-    if b2.button("⚽ 축구 숏츠 만들기 (요즘 스타일)", use_container_width=True,
+    if b2.button("⚽ 축구 숏츠 만들기", use_container_width=True,
                  help="축구 인기 영상만 모아 결과·기록·이적 소식으로 30~40초 대본 → 상단 제목 띠, 큰 단어 자막(숫자 노란 강조), "
                       "핵심 숫자 카드, 흔들림·'휙' 효과음, 진행 막대 (실제 경기 영상은 저작권 때문에 사용 안 함)"):
         start_job("run-daily", ["run-daily", "--soccer"])
@@ -356,9 +356,12 @@ elif page == PAGES[3]:
             art_mode = st.selectbox("📷 기사 사진 사용", list(ART), index=list(ART).index(s.production.article_images)
                                     if s.production.article_images in ART else 0, format_func=ART.get,
                                     help="언론사 사진은 저작권이 있어 미리보기로만 확인하세요")
-            STY = {"classic": "기본 (상단 제목 + 문장 자막)", "dynamic": "요즘 숏츠 (제목 띠·큰 단어 자막·효과음·진행 막대)"}
+            STY = {"frame": "액자형 (위 제목 · 가운데 영상 · 아래 자막 상자)", "classic": "기본 (상단 제목 + 문장 자막)",
+                   "dynamic": "요즘 숏츠 (제목 띠·큰 단어 자막·효과음·진행 막대)"}
             gstyle = st.selectbox("일반 영상 화면 스타일", list(STY), index=list(STY).index(s.production.style)
                                   if s.production.style in STY else 0, format_func=STY.get)
+            sstyle = st.selectbox("⚽ 축구 영상 화면 스타일", list(STY), index=list(STY).index(s.soccer.style)
+                                  if s.soccer.style in STY else 0, format_func=STY.get)
             CTA = {"direct": "구독·좋아요 요청 + 버튼 그래픽", "soft": "다정한 마무리 인사만", "none": "없음"}
             cta = st.selectbox("일반 영상 마무리", list(CTA), index=list(CTA).index(s.script.cta_style)
                                if s.script.cta_style in CTA else 0, format_func=CTA.get)
@@ -378,6 +381,7 @@ elif page == PAGES[3]:
                 "research": {"provider": rprov},
                 "script": {"cta_style": cta, "cta_text": cta_text.strip() or s.script.cta_text},
                 "kids": {"cta_style": kcta},
+                "soccer": {"style": sstyle},
             })
             st.success("저장했습니다. (실행 시각을 바꿨다면 ⏰ 자동 실행에서 다시 등록하세요)")
             st.rerun()

@@ -40,6 +40,17 @@ COMMONS_FORBIDDEN = re.compile(r"(\bnc\b|\bnd\b|-nc|-nd|non-?commercial|no ?deri
 SKIP_TITLE = re.compile(r"(logo|icon|flag|map|coat.of.arms|signature|symbol|\.svg)", re.I)
 
 
+def fit_font(text: str, max_w: int, size: int, font_path: str = "", min_size: int = 36):
+    """text 가 max_w 안에 들어가도록 글자 크기를 줄인 폰트."""
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    while size > min_size:
+        f = font(size, font_path)
+        if probe.textlength(text, font=f) <= max_w:
+            return f
+        size -= 4
+    return font(min_size, font_path)
+
+
 # ---------------------------------------------------------------- 이미지 가공
 def crop_vertical(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     w, h = size
@@ -400,7 +411,7 @@ def title_overlay(text: str, size: tuple[int, int], out: Path, font_path: str = 
     img = Image.new("RGBA", size, (0, 0, 0, 0))
     if text:
         d = ImageDraw.Draw(img)
-        f = font(92, font_path)
+        f = fit_font(text, w - 160, 92, font_path)
         tw = d.textlength(text, font=f)
         pad, y = 36, int(h * 0.12)
         d.rounded_rectangle(((w - tw) / 2 - pad, y - 20, (w + tw) / 2 + pad, y + 130), 28, fill=(0, 0, 0, 150))
@@ -408,13 +419,13 @@ def title_overlay(text: str, size: tuple[int, int], out: Path, font_path: str = 
     img.save(out)
 
 
-def cta_overlay(overlay_path: Path, style: str, font_path: str = "") -> None:
+def cta_overlay(overlay_path: Path, style: str, font_path: str = "", y_ratio: float = 0.60) -> None:
     """마지막 장면 오버레이(상단 타이틀 PNG)에 [▶ 구독] [♥ 좋아요] 버튼 그래픽(또는 인사)을 합성."""
     img = Image.open(overlay_path).convert("RGBA")
     w, h = img.size
     d = ImageDraw.Draw(img)
     f = font(76, font_path)
-    y = int(h * 0.60)
+    y = int(h * y_ratio)
     if style == "direct":
         buttons = [("▶ 구독", (230, 33, 23), (255, 255, 255)), ("♥ 좋아요", (255, 255, 255), (30, 30, 30))]
         widths = [d.textlength(t, font=f) + 90 for t, _, _ in buttons]
@@ -432,6 +443,44 @@ def cta_overlay(overlay_path: Path, style: str, font_path: str = "") -> None:
     img.save(overlay_path)
 
 
+FRAME_BG = (15, 26, 43)            # 진한 남색
+FRAME_BAND_Y, FRAME_BAND_H = 640, 608   # 가운데 16:9 영상 자리 (1080 폭 기준)
+FRAME_YELLOW = (255, 196, 61)
+
+
+def frame_background(video_title: str, label: str, size: tuple[int, int], out: Path, font_path: str = "") -> None:
+    """액자형: 남색 배경 + 위 큰 제목·노란 밑줄 + 노란 장면 문구 + 영상 자리 위아래 점선. (영상은 composer 가 끼워 넣음)"""
+    w, h = size
+    sy = h / 1920
+    img = Image.new("RGBA", size, FRAME_BG + (255,))
+    d = ImageDraw.Draw(img)
+    max_w = w - int(100 * sy)
+    f = fit_font(video_title, max_w, int(80 * sy), font_path, min_size=int(66 * sy))
+    if d.textlength(video_title, font=f) <= max_w:
+        lines = [video_title]
+    else:
+        lines = textwrap.wrap(video_title, max(len(video_title) // 2 + 2, 8))[:2]
+        f = fit_font(max(lines, key=len), max_w, int(76 * sy), font_path)
+    y = int(150 * sy) if len(lines) == 2 else int(200 * sy)
+    bottom = y
+    for line in lines:
+        tw = d.textlength(line, font=f)
+        d.text(((w - tw) / 2, y), line, font=f, fill=(255, 255, 255))
+        bottom = d.textbbox(((w - tw) / 2, y), line, font=f)[3]
+        y += int(98 * sy)
+    uy = bottom + int(48 * sy)
+    d.rectangle((w / 2 - 70, uy, w / 2 + 70, uy + int(8 * sy)), fill=FRAME_YELLOW)  # 짧은 노란 밑줄
+    if label:
+        fl = fit_font(label, w - int(80 * sy), int(58 * sy), font_path)
+        tw = d.textlength(label, font=fl)
+        d.text(((w - tw) / 2, int((FRAME_BAND_Y - 110) * sy)), label, font=fl, fill=FRAME_YELLOW)
+    band_y, band_h = int(FRAME_BAND_Y * sy), int(FRAME_BAND_H * sy)
+    for yy in (band_y - 8, band_y + band_h + 6):                                     # 위아래 점선
+        for x in range(0, w, 28):
+            d.rectangle((x, yy, x + 14, yy + 2), fill=(200, 210, 225, 200))
+    img.save(out)
+
+
 def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int], out: Path, font_path: str = "",
                   show_card: bool = True) -> None:
     """스타일별 화면 위 그래픽.
@@ -441,6 +490,9 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
     """
     if style == "classic":
         title_overlay(text if show_card else "", size, out, font_path)
+        return
+    if style == "frame":
+        frame_background(video_title, text, size, out, font_path)
         return
     w, h = size
     img = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -457,7 +509,7 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
             y += 96
         d.rectangle((0, band - 10, w, band), fill=(255, 212, 0, 255))   # 노란 밑줄
         if text and show_card:
-            fc = font(118, font_path)
+            fc = fit_font(text, w - 160, 118, font_path)
             tw = d.textlength(text, font=fc)
             cy = int(h * 0.40)
             pad = 44
@@ -468,7 +520,7 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
             d.text(((w - tw) / 2, cy + 18), text, font=fc, fill=(255, 255, 255))
     else:  # cartoon
         if text and show_card:
-            f = font(96, font_path)
+            f = fit_font(text, w - 180, 96, font_path)
             tw = d.textlength(text, font=f)
             y = int(h * 0.09)
             box = ((w - tw) / 2 - 50, y - 24, (w + tw) / 2 + 50, y + 140)
@@ -481,14 +533,15 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
     img.save(out)
 
 
-def source_credit(overlay_path: Path, text: str, font_path: str = "") -> None:
+def source_credit(overlay_path: Path, text: str, font_path: str = "", y_ratio: float = 0.205,
+                  left: bool = False) -> None:
     """장면 오버레이에 작은 출처 표기 (제목 아래, 오른쪽 정렬, 반투명 바탕)."""
     img = Image.open(overlay_path).convert("RGBA")
     w, h = img.size
     d = ImageDraw.Draw(img)
     f = font(40, font_path)
     tw = d.textlength(text, font=f)
-    x, y = w - tw - 48, int(h * 0.205)
+    x, y = (48 if left else w - tw - 48), int(h * y_ratio)
     d.rounded_rectangle((x - 18, y - 8, x + tw + 18, y + 56), 18, fill=(0, 0, 0, 120))
     d.text((x, y), text, font=f, fill=(255, 255, 255, 235))
     img.save(overlay_path)

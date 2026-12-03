@@ -90,7 +90,7 @@ def test_analysis_pipeline_end_to_end(settings, yt_transport):
             assert len(s.json["title"]) <= 40
             assert s.json["hashtags"] == ["#AI", "#폰"]
             assert s.json["sources"] == ["https://news.example.com/a"]  # 조사에 없는 URL 제거
-            assert all(len(sc["on_screen_text"]) <= 12 for sc in s.json["scenes"])
+            assert all(len(sc["on_screen_text"]) <= 24 for sc in s.json["scenes"])
 
         path, approved = step_shortlist(ctx)
         md = path.read_text(encoding="utf-8")

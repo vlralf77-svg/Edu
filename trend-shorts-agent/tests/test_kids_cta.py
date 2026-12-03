@@ -203,7 +203,7 @@ def test_upload_body_uses_profile_category():
 
 # ---------------------------------------------------------------- 화면 스타일
 def test_style_profiles(settings):
-    assert apply_profile(settings, "soccer").production.style == "dynamic"
+    assert apply_profile(settings, "soccer").production.style == "frame"
     assert apply_profile(settings, "soccer").script.target_chars_ko == 200
     settings.kids.style = "cartoon"
     k = apply_profile(settings, "kids")
@@ -256,3 +256,49 @@ def test_sfx_and_progress_bar(tmp_path):
     composer.add_sfx(p, [1.0], "whoosh")
     a, _ = sf.read(str(p))
     assert np.abs(a[int(0.9 * 44100): int(1.2 * 44100)]).max() > 0.1 and np.abs(a[:20000]).max() == 0
+
+
+# ---------------------------------------------------------------- 액자형
+def test_frame_background_layout(tmp_path):
+    from agent.production.visuals import FRAME_BAND_H, FRAME_BAND_Y, frame_background
+    p = tmp_path / "f.png"
+    frame_background("공장 노동자가 깬 PL 기록", "2015.11.28 · 맨유전 전반 24분", (1080, 1920), p)
+    a = np.array(Image.open(p).convert("RGB")).astype(int)
+    assert tuple(a[1800, 20]) == (15, 26, 43)                                   # 남색 배경
+    title = a[150:320]
+    assert ((title.min(axis=2) > 230)).sum() > 3000                             # 흰 제목
+    label = a[FRAME_BAND_Y - 110: FRAME_BAND_Y - 30]
+    assert ((label[..., 0] > 230) & (label[..., 2] < 120)).sum() > 2000         # 노란 장면 문구
+    assert a[FRAME_BAND_Y - 8, 5].mean() > 150                                  # 위 점선
+    assert a[FRAME_BAND_Y + FRAME_BAND_H + 6, 5].mean() > 150                   # 아래 점선
+
+
+def test_frame_subtitles_two_lines_in_box(tmp_path):
+    from agent.production.subtitles import Cue, write_ass
+    write_ass([Cue(0, 2, "10경기 연속골의 바디 이번 상대는 맨유")], tmp_path / "f.ass", "Noto Sans CJK KR",
+              (1080, 1920), style="frame")
+    txt = (tmp_path / "f.ass").read_text(encoding="utf-8")
+    assert ",3,16,0,2," in txt and "\\N" in txt and f",{int(1920 * 0.185)},1" in txt
+
+
+@pytest.mark.slow
+def test_render_frame_scene_with_top_layer(tmp_path):
+    import subprocess
+    from agent.production.composer import probe, render_scene
+    from agent.production.visuals import cta_overlay, frame_background
+    clip = tmp_path / "c.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=1920x1080:d=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    bg, top = tmp_path / "bg.png", tmp_path / "top.png"
+    frame_background("제목", "문구", (1080, 1920), bg)
+    Image.new("RGBA", (1080, 1920), (0, 0, 0, 0)).save(top)
+    cta_overlay(top, "direct", y_ratio=0.572)
+    out = tmp_path / "o.mp4"
+    render_scene(clip, bg, 1.5, out, 0, (1080, 1920), 30, kind="video", style="frame", top=top)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "1.2", "-i", str(out), "-frames:v", "1",
+                    str(tmp_path / "f.png")], check=True)
+    a = np.array(Image.open(tmp_path / "f.png").convert("RGB")).astype(int)
+    assert a[900, 540][1] > 100 and a[900, 540][0] < 80                          # 가운데 영상(초록)
+    assert a[1600, 20][2] > a[1600, 20][0]                                       # 아래는 남색 배경
+    cta = a[int(1920 * 0.572): int(1920 * 0.572) + 110]
+    assert ((cta[..., 0] > 200) & (cta[..., 1] < 70)).sum() > 1000               # 영상 위 빨간 구독 버튼

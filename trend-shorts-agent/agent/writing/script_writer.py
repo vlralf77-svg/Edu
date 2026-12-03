@@ -65,7 +65,7 @@ def normalize_script(script: dict, topic_key: str, cps: float, allowed_sources: 
     script["hashtags"] = tags[:6]
     for i, sc in enumerate(script.get("scenes", []), 1):
         sc["idx"] = i
-        sc["on_screen_text"] = sc.get("on_screen_text", "")[:12]
+        sc["on_screen_text"] = sc.get("on_screen_text", "")[:24]
         sc["seconds"] = round(len(re.sub(r"\s+", "", sc["narration"])) / cps, 1)
     # 대본 출처는 조사 자료에 있는 URL로 제한 (모든 사실 주장에 출처를 남김)
     srcs = [u for u in script.get("sources", []) if u in allowed_sources] or sorted(allowed_sources)

@@ -42,9 +42,40 @@ def _style_chain(w: int, h: int, style: str, cartoonize: bool) -> str:
     return chain
 
 
+def render_frame_scene(media: Path, background: Path, duration: float, out: Path, idx: int,
+                       size: tuple[int, int], fps: int, kind: str, top: Path | None = None) -> None:
+    """액자형: 불투명 배경 PNG 위, 가운데 16:9 자리에 영상·사진을 끼워 넣음 (살짝 줌/팬)."""
+    from .visuals import FRAME_BAND_H, FRAME_BAND_Y
+    w, h = size
+    sy = h / 1920
+    bw, bh, by = w, int(FRAME_BAND_H * sy) // 2 * 2, int(FRAME_BAND_Y * sy)
+    n = max(int(round(duration * fps)), 1)
+    if kind == "video":
+        media_chain = (f"[0:v]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},"
+                       f"scale=w='{bw}*(1+0.05*t/{max(duration, 0.1):.3f})':h=-2:eval=frame,crop={bw}:{bh},setsar=1[m]")
+        inputs = ["-stream_loop", "-1", "-i", str(media)]
+    else:
+        sw, sh = int(bw * 1.5) // 2 * 2, int(bh * 1.5) // 2 * 2
+        z = f"1+0.08*on/{n}" if idx % 2 == 0 else f"1.08-0.08*on/{n}"
+        media_chain = (f"[0:v]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+                       f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={bw}x{bh}:fps={fps},setsar=1[m]")
+        inputs = ["-loop", "1", "-i", str(media)]
+    fc = f"{media_chain};[1:v]format=rgba[bg];[bg][m]overlay=0:{by}"
+    extra = []
+    if top is not None:  # 영상 위에 올릴 그래픽 (마지막 장면 구독·좋아요 버튼 등)
+        fc += "[base];[2:v]format=rgba,fade=in:st=0:d=0.3:alpha=1[top];[base][top]overlay=0:0"
+        extra = ["-loop", "1", "-i", str(top)]
+    fc += ",format=yuv420p[v]"
+    run_ffmpeg([*inputs, "-loop", "1", "-i", str(background), *extra, "-filter_complex", fc, "-map", "[v]", "-an",
+                "-frames:v", str(n), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(out)])
+
+
 def render_scene(image: Path, overlay: Path, duration: float, out: Path, idx: int,
                  size: tuple[int, int] = (1080, 1920), fps: int = 30, kind: str = "image",
-                 style: str = "classic", cartoonize: bool = False) -> None:
+                 style: str = "classic", cartoonize: bool = False, top: Path | None = None) -> None:
+    if style == "frame":
+        render_frame_scene(image, overlay, duration, out, idx, size, fps, kind, top)
+        return
     w, h = size
     n = max(int(round(duration * fps)), 1)
     fx = _style_chain(w, h, style, cartoonize)
@@ -189,14 +220,15 @@ def add_sfx(mix_path: Path, times: list[float], kind: str, gain_db: float = -10)
 
 # ---------------------------------------------------------------- 최종
 def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None, fonts_dir: Path | None,
-             fps: int = 30, progress_bar: bool = False, size: tuple[int, int] = (1080, 1920)) -> None:
+             fps: int = 30, progress_bar: bool = False, size: tuple[int, int] = (1080, 1920),
+             bar_color: str = "0xFFD400", bar_h: int = 14) -> None:
     vf = "null"
     if ass is not None:
         vf = f"ass='{filter_path(ass)}'" + (f":fontsdir='{filter_path(fonts_dir)}'" if fonts_dir else "")
     video_fc = f"[0:v]{vf},format=yuv420p[v]"
     if progress_bar:  # 화면 맨 아래 노란 진행 막대 (왼쪽에서 오른쪽으로 차오름)
-        video_fc = (f"[0:v]{vf}[v0];color=c=0xFFD400:s={size[0]}x14:r={fps}[bar];"
-                    f"[v0][bar]overlay=x='-W+W*t/{max(total, 0.1):.3f}':y=H-14:shortest=1,format=yuv420p[v]")
+        video_fc = (f"[0:v]{vf}[v0];color=c={bar_color}:s={size[0]}x{bar_h}:r={fps}[bar];"
+                    f"[v0][bar]overlay=x='-W+W*t/{max(total, 0.1):.3f}':y=H-{bar_h}:shortest=1,format=yuv420p[v]")
     run_ffmpeg(["-i", str(video), "-i", str(audio), "-filter_complex",
                 f"{video_fc};[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample={SR}[a]",
                 "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-r", str(fps),

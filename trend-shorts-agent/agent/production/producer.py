@@ -281,13 +281,21 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             style_overlay(p.style, script.get("title", ""), sc.get("on_screen_text", ""), size, ov, p.font_path,
                           show_card=vis.get("kind") != "card")
             if credit:
-                source_credit(ov, credit, p.font_path)
+                source_credit(ov, credit, p.font_path, y_ratio=0.657 if p.style == "frame" else 0.205,
+                              left=p.style == "frame")
+            top = None
             if sc is scenes[-1] and s.script.cta_style != "none":  # 마지막 장면: 구독·좋아요(또는 인사) 그래픽
-                cta_overlay(ov, s.script.cta_style, p.font_path)
+                if p.style == "frame":  # 액자형은 영상 위에 따로 얹음 (배경에 그리면 영상에 가려짐)
+                    from PIL import Image as _Img
+                    top = work / "cta_top.png"
+                    _Img.new("RGBA", size, (0, 0, 0, 0)).save(top)
+                    cta_overlay(top, s.script.cta_style, p.font_path, y_ratio=0.572)
+                else:
+                    cta_overlay(ov, s.script.cta_style, p.font_path)
             clip = work / f"clip_{sc['idx']:02d}.mp4"
             composer.render_scene(Path(vis["path"]), ov, dur, clip, sc["idx"], size, p.fps, kind=vis["kind"],
                                   style=p.style, cartoonize=p.style == "cartoon" and not vis.get("cartoon_native")
-                                  and vis.get("kind") != "card")
+                                  and vis.get("kind") != "card", top=top)
             clips.append(clip)
         video_only = work / "video_only.mp4"
         composer.concat_videos(clips, video_only)
@@ -315,7 +323,9 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         final = out_dir / "final.mp4"
         font_file, _ = find_font(p.font_path)
         composer.finalize(video_only, mix, final, total, ass, font_file.parent, p.fps,
-                          progress_bar=p.style == "dynamic", size=size)
+                          progress_bar=p.style in ("dynamic", "frame"), size=size,
+                          bar_color="0xE8323C" if p.style == "frame" else "0xFFD400",
+                          bar_h=10 if p.style == "frame" else 14)
         preview_only = any(v.get("preview_only") for v in visuals)
         if preview_only:  # 저작권 미확인 기사 사진 → 미리보기 표시
             from .visuals import preview_watermark

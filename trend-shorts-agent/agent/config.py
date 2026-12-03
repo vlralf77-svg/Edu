@@ -95,7 +95,7 @@ class ProductionCfg(BaseModel):
     voice_id: str = ""
     elevenlabs_model: str = "eleven_multilingual_v2"
     edge_voice: str = "ko-KR-SunHiNeural"
-    style: str = "classic"   # 화면 스타일: classic(기본) | dynamic(요즘 숏츠: 상단 제목 띠·큰 단어 자막·흔들림·효과음·진행 막대) | cartoon
+    style: str = "frame"     # 화면 스타일: frame(액자형: 위 제목·가운데 영상·아래 자막) | classic | dynamic(요즘 숏츠) | cartoon
     visual_sources: list[str] = Field(
         default_factory=lambda: ["wiki_lead", "commons", "pixabay_video", "pexels_video", "pixabay", "pexels"])
     commons_max_per_subject: int = 2
@@ -181,7 +181,7 @@ class SoccerCfg(BaseModel):
     tone: str = "열정적인 스포츠 캐스터처럼 빠르고 생생한 말투"
     allowed_moods: list[str] = Field(default_factory=lambda: ["upbeat", "inspiring", "tense", "tech"])
     youtube_category: str = "17"
-    style: str = "dynamic"   # 요즘 축구 숏츠 형식
+    style: str = "frame"     # frame(액자형, 기본) | dynamic(요즘 숏츠: 제목 띠·큰 단어 자막·효과음)
     target_chars_ko: int = 200   # 약 35~40초 (짧고 빠르게)
 
 
