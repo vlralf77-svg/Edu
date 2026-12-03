@@ -361,6 +361,7 @@ class VisualFetcher:
                 r.raise_for_status()
                 img = Image.open(io.BytesIO(r.content))
                 if min(img.size) < 360:
+                    log.info("기사 사진이 너무 작아 건너뜀 (%s, %s)", img.size, a.get("url"))
                     continue
                 out = base.with_suffix(".jpg")
                 fit_with_blur(img, self.size).save(out, quality=92)
@@ -370,7 +371,7 @@ class VisualFetcher:
                         "license": "공공누리 제1유형(출처표시)" if kogl else "미리보기 전용 — 저작권 미확인",
                         "preview_only": not kogl}
             except Exception as e:  # noqa: BLE001
-                log.debug("기사 사진 실패 %s: %s", a.get("url"), e)
+                log.warning("기사 사진 받기 실패 %s: %s", a.get("url"), e)
         for source in self.sources:
             try:
                 got = self._try(source, scene, base, duration)

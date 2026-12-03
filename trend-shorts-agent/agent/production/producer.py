@@ -155,19 +155,45 @@ def make_bgm(ctx, script: dict, duration: float, out_dir: Path) -> tuple[Path | 
     return path, meta
 
 
-def article_images(script_row, mode: str) -> list[dict]:
-    """대본의 조사 자료에서 기사 사진 목록. kogl_only: 공공누리 제1유형만 / preview: 전부 / off: 없음."""
+def article_images(script_row, mode: str, fetch=None) -> tuple[list[dict], str]:
+    """대본의 조사 자료에서 기사 사진 목록과 (안 될 때) 이유.
+    kogl_only: 공공누리 제1유형만 / preview: 전부 / off: 없음.
+    예전에 만든 대본처럼 사진 정보가 없으면 기사 페이지를 지금 다시 열어 사진을 찾는다."""
     if mode == "off":
-        return []
+        return [], "설정에서 기사 사진 '사용 안 함'"
     research = (script_row.topic.research if script_row.topic else None) or {}
-    out = []
-    for a in research.get("articles", []):
+    articles = list(research.get("articles", []))
+    if not articles:  # 기사 링크로 만든 예전 대본 / 출처 링크라도 있으면 원문으로 시도
+        urls = [research.get("origin_article")] if research.get("origin_article") else []
+        urls += [s["url"] for s in research.get("sources", []) if "news.google.com" not in s.get("url", "")]
+        articles = [{"url": u, "publisher": ""} for u in dict.fromkeys(u for u in urls if u)][:3]
+    if not articles:
+        return [], ("본문을 열 수 있는 기사 링크가 없음 — 구글 뉴스 중계 주소만 있는 경우입니다. "
+                    "⚙️ 설정에 네이버 검색 키를 넣거나 📰 기사 링크로 만들기를 쓰세요")
+    if fetch is None:
+        from ..analysis.article import fetch_article as fetch
+    out, tried = [], 0
+    for a in articles:
+        if "images" not in a:
+            tried += 1
+            try:
+                art = fetch(a["url"])
+                a = {**a, "images": art.get("images", []), "image_license": art.get("image_license", ""),
+                     "publisher": a.get("publisher") or art.get("publisher", "")}
+            except Exception as e:  # noqa: BLE001
+                log.warning("기사 사진 찾기용 기사 열기 실패 %s: %s", a["url"], e)
+                continue
         lic = a.get("image_license", "")
         if mode == "kogl_only" and lic != "kogl1":
             continue
         for u in a.get("images", []):
             out.append({"url": u, "article_url": a["url"], "publisher": a.get("publisher", ""), "license": lic})
-    return out
+    if out:
+        return out, ""
+    if mode == "kogl_only":
+        return [], ("공공누리 제1유형 사진이 있는 기사가 없음 — ⚙️ 설정 ▸ 📷 기사 사진 사용을 "
+                    "'모든 기사 사진 — 미리보기'로 바꾸면 언론사 사진도 넣어 볼 수 있습니다")
+    return [], f"기사 {len(articles)}건에서 쓸 만한 사진을 찾지 못함 (사진이 없거나 사이트가 막음)"
 
 
 def credit_text(script: dict) -> str:
@@ -241,9 +267,12 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         credit = credit_text(script) if p.show_source_credit else ""
         fetcher = VisualFetcher(p.visual_sources, size, p.font_path, clients=stock_search,
                                 max_per_subject=p.commons_max_per_subject, max_clip_mb=p.max_clip_mb)
-        fetcher.article_images = article_images(script_row, p.article_images)
-        if fetcher.article_images:
-            log.info("기사 사진 %d장 사용 (%s)", len(fetcher.article_images), p.article_images)
+        fetcher.article_images, photo_reason = article_images(script_row, p.article_images)
+        photo_candidates = len(fetcher.article_images)
+        if photo_candidates:
+            log.info("기사 사진 후보 %d장 (%s)", photo_candidates, p.article_images)
+        else:
+            log.info("기사 사진 없음: %s", photo_reason)
         for sc, dur in zip(scenes, durs):
             ov = work / f"title_{sc['idx']:02d}.png"
             vis = fetcher.fetch(sc, work / f"scene_{sc['idx']:02d}", dur)
@@ -308,6 +337,12 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             "profile": s.profile,
             "style": p.style,
             "preview_only": preview_only,
+            "article_photos": {
+                "mode": p.article_images, "candidates": photo_candidates,
+                "used": sum(1 for v in visuals if v.get("source") == "article"),
+                "note": photo_reason or ("후보 사진을 받지 못함 (사이트가 외부 사용을 막았거나 사진이 너무 작음)"
+                                         if photo_candidates and not any(v.get("source") == "article" for v in visuals)
+                                         else "")},
             "script_id": script_row.id,
         }
         (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

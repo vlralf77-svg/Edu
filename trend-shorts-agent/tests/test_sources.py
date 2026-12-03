@@ -143,9 +143,28 @@ def test_article_images_modes():
     research = {"articles": [{"url": "https://www.korea.kr/1", "publisher": "정책브리핑", "images": ["k1", "k2"],
                               "image_license": "kogl1"},
                              {"url": "https://www.yna.co.kr/2", "publisher": "연합뉴스", "images": ["y1"], "image_license": ""}]}
-    assert [i["url"] for i in article_images(_row(research), "kogl_only")] == ["k1", "k2"]
-    assert [i["url"] for i in article_images(_row(research), "preview")] == ["k1", "k2", "y1"]
-    assert article_images(_row(research), "off") == []
+    assert [i["url"] for i in article_images(_row(research), "kogl_only")[0]] == ["k1", "k2"]
+    assert [i["url"] for i in article_images(_row(research), "preview")[0]] == ["k1", "k2", "y1"]
+    assert article_images(_row(research), "off")[0] == []
+    # 공공누리 없는 기사만 → 이유 안내
+    only_news = {"articles": [research["articles"][1]]}
+    imgs, why = article_images(_row(only_news), "kogl_only")
+    assert imgs == [] and "미리보기" in why
+    # 구글 뉴스 주소만 → 네이버 키 안내
+    imgs, why = article_images(_row({"sources": [{"url": "https://news.google.com/rss/articles/A"}]}), "preview")
+    assert imgs == [] and "네이버" in why
+
+
+def test_article_images_refetch_for_old_scripts():
+    from agent.production.producer import article_images
+    old = {"origin_article": "https://www.yna.co.kr/9", "sources": [{"url": "https://www.yna.co.kr/9"}]}  # 사진 정보 없는 예전 대본
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return {"images": ["https://img/a.jpg"], "image_license": "", "publisher": "연합뉴스"}
+    imgs, why = article_images(_row(old), "preview", fetch=fetch)
+    assert fetched == ["https://www.yna.co.kr/9"] and imgs[0]["url"] == "https://img/a.jpg" and why == ""
 
 
 def _img_bytes(size=(1200, 800), color="orange"):

@@ -208,6 +208,12 @@ elif page == PAGES[2]:
                         st.text_input("제목 (복사해서 업로드에 사용)", m.get("title", ""), key=f"t{prod.id}")
                         st.text_area("설명란 (출처·크레딧 포함)", m.get("description", ""), height=220, key=f"d{prod.id}")
                     st.caption(f"길이 {prod.duration:.0f}초")
+                    ap = m.get("article_photos")
+                    if ap:
+                        if ap.get("used"):
+                            st.caption(f"📷 기사 사진 {ap['used']}장 사용" + (" (미리보기)" if m.get("preview_only") else ""))
+                        else:
+                            st.info(f"📷 기사 사진이 들어가지 않은 이유: {ap.get('note') or '-'}")
                     st.markdown("**YouTube 에 올리기**")
                     if prod.youtube_id:
                         st.success(f"업로드됨 (비공개): https://youtu.be/{prod.youtube_id}")
