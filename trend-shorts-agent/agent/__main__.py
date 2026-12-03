@@ -59,6 +59,28 @@ def quiz(theme: str = typer.Option("animals", help="animals | dinosaurs | vehicl
     typer.echo(f"{p.status}: {p.video_path or p.error}")
 
 
+@app.command("from-excel")
+def from_excel(path: Path = typer.Argument(..., help="엑셀(.xlsx) 또는 CSV 파일"),
+               review: bool = typer.Option(False, "--review", help="바로 만들지 않고 전부 검토 대기로")):
+    """📊 엑셀로 만들기: 한 줄 = 영상 하나 (대본 그대로 / 링크만 있으면 기사로 새로 씀), '바로 제작'=Y 는 바로 영상까지"""
+    from .excel_import import import_excel, summary_text
+    from .pipeline import produce as _p
+    res = import_excel(path, produce=not review)
+    typer.echo(summary_text(res))
+    for sid in res["produce"]:
+        p = _p(sid)
+        typer.echo(f"제작 {p.status}: {p.video_path or p.error}")
+    if not res["produce"]:
+        typer.echo("\n✅ 후보 검토에서 확인·승인 후 제작하세요.")
+
+
+@app.command("excel-template")
+def excel_template(path: Path = typer.Argument(Path("data/엑셀양식_숏폼.xlsx"))):
+    """📊 엑셀 양식 파일 만들기"""
+    from .excel_import import write_template
+    typer.echo(f"양식: {write_template(path)}")
+
+
 @app.command("from-url")
 def from_url(urls: list[str] = typer.Argument(..., help="뉴스 기사 주소 (최대 5개)"),
              profile: str = typer.Option("general", "--profile", help="general | kids | soccer")):

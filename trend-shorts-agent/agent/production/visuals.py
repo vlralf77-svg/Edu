@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import html
 import io
+import shutil
 import logging
 import re
 import textwrap
@@ -360,10 +361,17 @@ class VisualFetcher:
 
     def fetch(self, scene: dict, base: Path, duration: float) -> dict:
         user = scene.get("user_image")
+        if user and Path(user).suffix.lower() in (".mp4", ".mov", ".webm", ".m4v") and Path(user).exists():
+            out = base.with_suffix(Path(user).suffix.lower())
+            shutil.copyfile(user, out)                      # 엑셀 asset_file 에 적은 직접 준비한 영상
+            return {"source": "user", "kind": "video", "path": str(out), "license": "사용자 제공(권리 보유 확인)"}
         if user and Path(user).exists():  # 검토 화면에서 직접 올린 이미지 (권리 보유 확인)
             out = base.with_suffix(".jpg")
             fit_with_blur(Image.open(user), self.size).save(out, quality=92)
             return {"source": "user", "kind": "image", "path": str(out), "license": "사용자 제공(권리 보유 확인)"}
+        if scene.get("card"):  # 엑셀 작업시트 text_card 등: 큰 자막 카드
+            return typography_card(scene.get("on_screen_text", ""), scene.get("visual_query", ""), self.size,
+                                   base.with_suffix(".jpg"), self.font_path)
         while self.article_images:  # 기사 사진은 장면 순서대로 먼저 사용
             a = self.article_images.pop(0)
             try:
@@ -384,6 +392,8 @@ class VisualFetcher:
             except Exception as e:  # noqa: BLE001
                 log.warning("기사 사진 받기 실패 %s: %s", a.get("url"), e)
         for source in self.sources:
+            if scene.get("photo_only") and "_video" in source:
+                continue
             try:
                 got = self._try(source, scene, base, duration)
             except Exception as e:  # 네트워크/쿼터/라이선스 문제 → 다음 소스

@@ -143,6 +143,30 @@ if page == PAGES[0]:
                 (folder / Path(u.name).name).write_bytes(u.getvalue())
             start_job("quiz", ["quiz", "--folder", str(folder), "--count", str(min(len(ups), 10))])
 
+    st.subheader("📊 엑셀로 만들기")
+    st.caption("한 줄 = 영상 하나. 대본을 적으면 그 문장 그대로 읽고(장면 화면만 AI 가 정함), 대본 없이 기사 링크만 적으면 "
+               "기사를 읽고 대본을 새로 씁니다. '바로 제작'=Y 는 검토 없이 영상까지 만듭니다.")
+    xc1, xc2 = st.columns([1, 2])
+    tpl = settings.data_dir / "엑셀양식_숏폼.xlsx"
+    try:
+        from agent.excel_import import write_template
+        if not tpl.exists():
+            write_template(tpl)
+        xc1.download_button("⬇ 엑셀 양식 받기", tpl.read_bytes(), file_name="엑셀양식_숏폼.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            use_container_width=True)
+    except Exception as e:  # noqa: BLE001
+        xc1.caption(f"양식 만들기 실패: {e}")
+    xf = xc2.file_uploader("작성한 엑셀(.xlsx) 또는 CSV", type=["xlsx", "csv"], label_visibility="collapsed")
+    st.caption("작업시트형 엑셀(episodes·scenes·facts 시트)도 그대로 올리면 됩니다: status='대본완료' 편만, "
+               "scenes 의 narration 을 그대로 읽고 caption 을 자막으로, asset_query 로 영상을 찾고, facts 의 source_url 을 출처로 표기합니다.")
+    xreview = st.checkbox("바로 만들지 않고 ✅ 후보 검토에 올리기", value=False, key="xl_review")
+    if st.button("📊 엑셀로 영상 만들기", type="primary", disabled=xf is None):
+        dest = settings.data_dir / "excel_uploads" / f"{time.strftime('%Y%m%d-%H%M%S')}{Path(xf.name).suffix.lower()}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(xf.getvalue())
+        start_job("from-excel", ["from-excel", str(dest), *(["--review"] if xreview else [])])
+
     st.subheader("📰 기사 링크로 만들기")
     with st.form("from_url"):
         urls_txt = st.text_area("뉴스 기사 주소 (한 줄에 하나, 최대 5개)", height=100,
