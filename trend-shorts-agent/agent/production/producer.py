@@ -327,11 +327,7 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
                           bar_color="0xE8323C" if p.style == "frame" else "0xFFD400",
                           bar_h=10 if p.style == "frame" else 14)
         preview_only = any(v.get("preview_only") for v in visuals)
-        if preview_only:  # 저작권 미확인 기사 사진 → 미리보기 표시
-            from .visuals import preview_watermark
-            wm = work / "watermark.png"
-            preview_watermark(size, wm, p.font_path)
-            composer.apply_watermark(final, wm)
+        # 저작권 미확인 기사 사진이 들어가도 화면 배너는 넣지 않음 (업로드만 막음: meta.preview_only)
         # 6) 메타
         meta = {
             "title": script.get("title", ""),

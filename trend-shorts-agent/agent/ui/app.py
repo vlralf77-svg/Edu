@@ -376,7 +376,7 @@ elif page == PAGES[3]:
                                  if s.research.provider in RP else 0, format_func=RP.get)
             notify_on = st.toggle("Slack/Telegram 알림 보내기", s.notify.enabled)
             ART = {"kogl_only": "공공누리 제1유형 사진만 (업로드 가능, 출처 표기)",
-                   "preview": "모든 기사 사진 — 미리보기 (워터마크·업로드 금지)", "off": "사용 안 함"}
+                   "preview": "모든 기사 사진 — 미리보기 (업로드 금지)", "off": "사용 안 함"}
             art_mode = st.selectbox("📷 기사 사진 사용", list(ART), index=list(ART).index(s.production.article_images)
                                     if s.production.article_images in ART else 0, format_func=ART.get,
                                     help="언론사 사진은 저작권이 있어 미리보기로만 확인하세요")
