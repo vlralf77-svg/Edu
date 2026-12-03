@@ -109,11 +109,16 @@ def ensure_package(pip_name: str, import_name: str) -> None:
     except ImportError:
         pass
     log.warning("필요한 부품 '%s' 을 설치합니다 (처음 한 번)...", pip_name)
-    uv = shutil.which("uv") or next((p for p in (os.path.expanduser("~/.local/bin/uv.exe"),
-                                                 os.path.expanduser("~/.local/bin/uv")) if os.path.exists(p)), None)
-    cmd = ([uv, "pip", "install", "--python", sys.executable, *pip_name.split()] if uv
-           else [sys.executable, "-m", "pip", "install", *pip_name.split()])
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    uv = shutil.which("uv") or next((p for p in (
+        os.path.expanduser("~/.local/bin/uv.exe"), os.path.expanduser("~/.local/bin/uv"),
+        os.path.expanduser("~/.cargo/bin/uv.exe"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "uv", "uv.exe"))
+        if os.path.exists(p)), None)
+    if uv:
+        r = subprocess.run([uv, "pip", "install", "--python", sys.executable, *pip_name.split()],
+                           capture_output=True, text=True)
+    else:  # uv 를 못 찾으면 파이썬 기본 pip (uv 로 만든 환경엔 pip 이 없을 수 있어 먼저 준비)
+        subprocess.run([sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-m", "pip", "install", *pip_name.split()], capture_output=True, text=True)
     importlib.invalidate_caches()
     if r.returncode != 0:
         raise RuntimeError(f"'{pip_name}' 자동 설치 실패 — install_windows.bat 를 다시 실행하세요.\n{r.stderr[-500:]}")

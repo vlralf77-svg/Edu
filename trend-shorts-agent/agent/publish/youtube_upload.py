@@ -29,10 +29,17 @@ def token_path() -> Path:
     return _abs(env("YOUTUBE_OAUTH_TOKEN", "data/youtube_token.json"))
 
 
+def ensure_google_packages() -> None:
+    from ..tools import ensure_package
+    ensure_package("google-api-python-client google-auth-oauthlib", "googleapiclient")
+    ensure_package("google-auth-oauthlib", "google_auth_oauthlib")
+
+
 def login() -> str:
     """구글 계정 연결 후 업로드될 채널 이름 반환."""
-    from googleapiclient.discovery import build
+    ensure_google_packages()          # 부품이 없으면 먼저 자동 설치 (import 보다 앞에서)
     creds = _credentials()
+    from googleapiclient.discovery import build
     yt = build("youtube", "v3", credentials=creds)
     items = yt.channels().list(part="snippet", mine=True).execute().get("items", [])
     if not items:
@@ -58,9 +65,7 @@ def build_body(meta: dict, privacy: str = "private") -> dict:
 
 
 def _credentials():
-    from ..tools import ensure_package
-    ensure_package("google-api-python-client google-auth-oauthlib", "googleapiclient")
-    ensure_package("google-auth-oauthlib", "google_auth_oauthlib")
+    ensure_google_packages()
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow

@@ -110,3 +110,18 @@ def test_login_without_oauth_file_explains(monkeypatch, tmp_path):
     import pytest
     with pytest.raises(RuntimeError, match="OAuth 파일"):
         yu._credentials()
+
+
+def test_login_installs_packages_before_import(monkeypatch):
+    from agent.publish import youtube_upload as yu
+    order = []
+    monkeypatch.setattr(yu, "ensure_google_packages", lambda: order.append("ensure"))
+
+    def creds():
+        order.append("creds")
+        raise RuntimeError("stop")
+    monkeypatch.setattr(yu, "_credentials", creds)
+    import pytest
+    with pytest.raises(RuntimeError, match="stop"):
+        yu.login()
+    assert order == ["ensure", "creds"]
