@@ -64,7 +64,11 @@ def build_body(meta: dict, privacy: str = "private") -> dict:
     }
 
 
-def _credentials():
+class NeedsLogin(RuntimeError):
+    pass
+
+
+def _credentials(interactive: bool = True):
     ensure_google_packages()
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -81,6 +85,9 @@ def _credentials():
         if not secret.exists():
             raise RuntimeError("YouTube 업로드용 OAuth 파일(client_secret.json)이 없습니다. "
                                "제어판 ⚙️ 설정 ▸ YouTube 업로드 에서 파일을 올려 주세요.")
+        if not interactive:
+            raise NeedsLogin("YouTube 계정 연결이 끊겼습니다 — 제어판 ⚙️ 설정 ▸ YouTube 업로드 ▸ [YouTube 계정 연결] 을 "
+                             "다시 눌러 주세요 (OAuth 앱이 '테스트' 상태면 7일마다 끊깁니다)")
         flow = InstalledAppFlow.from_client_secrets_file(str(secret), SCOPES)
         log.warning("브라우저에서 구글 계정 로그인 창이 열립니다. 업로드할 채널의 계정으로 허용해 주세요.")
         creds = flow.run_local_server(port=0, open_browser=True)
@@ -89,8 +96,8 @@ def _credentials():
     return creds
 
 
-def upload(video_path: Path, meta_path: Path, privacy: str = "private") -> str:
-    creds = _credentials()
+def upload(video_path: Path, meta_path: Path, privacy: str = "private", interactive: bool = True) -> str:
+    creds = _credentials(interactive)
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
 

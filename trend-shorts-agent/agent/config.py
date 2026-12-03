@@ -20,6 +20,7 @@ class ScheduleCfg(BaseModel):
     run_at: str = "07:00"
     retry_count: int = 2          # 자동 실행이 실패하면 다시 시도할 횟수
     retry_wait_min: int = 20      # 재시도 전 대기(분)
+    profiles: list[str] = Field(default_factory=lambda: ["general"])  # 매일 돌릴 분야: general | kids | soccer
 
 
 class CollectCfg(BaseModel):
@@ -132,7 +133,9 @@ class NotifyCfg(BaseModel):
 
 class PublishCfg(BaseModel):
     enabled: bool = False
-    privacy: str = "private"
+    privacy: str = "private"            # private | unlisted | public (미심사 API 프로젝트는 비공개로 잠김)
+    auto_upload: bool = False           # 자동 실행 때 만든 영상을 바로 업로드
+    max_uploads_per_day: int = 3        # 업로드 1회 = YouTube 쿼터 약 1,600 (하루 10,000)
 
 
 class BudgetCfg(BaseModel):

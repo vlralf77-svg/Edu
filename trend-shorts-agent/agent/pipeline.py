@@ -161,7 +161,65 @@ def run_daily(run_date: str | None = None, force: bool = False, produce_auto: bo
         ctx.close()
     if approved and produce_auto:
         produce_approved(settings=settings)
+        from .config import get_settings
+        st = settings or get_settings()
+        if st.publish.auto_upload:
+            auto_publish(st, [ctx.run_date])
     return ctx.run_date
+
+
+def auto_publish(settings, run_dates: list[str]) -> list[dict]:
+    """자동 실행에서 만든 영상을 업로드 (미리보기 영상·이미 올린 영상 제외, 하루 최대 N개). 결과 목록 반환."""
+    import json as _json
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from .models import Production, session_scope
+    from .publish.youtube_upload import NeedsLogin, upload
+    s = session_scope(settings.db_url)
+    results = []
+    try:
+        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        from sqlalchemy import func
+        uploaded_today = s.scalar(select(func.count(Production.id)).where(
+            Production.status == "uploaded", Production.created_at >= start)) or 0
+        rows = [p for p in s.scalars(select(Production).where(Production.status == "produced",
+                                                              Production.youtube_id.is_(None)))
+                if p.script and p.script.topic and p.script.topic.run.date in run_dates]
+        for prod in rows:
+            if uploaded_today >= settings.publish.max_uploads_per_day:
+                results.append({"id": prod.id, "skipped": "하루 업로드 개수 도달"})
+                continue
+            vid = Path(prod.video_path or "")
+            meta_file = vid.parent / "meta.json"
+            meta = _json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+            if meta.get("preview_only"):
+                results.append({"id": prod.id, "skipped": "미리보기 영상(기사 사진 저작권 미확인)"})
+                continue
+            try:
+                yt_id = upload(vid, meta_file, settings.publish.privacy, interactive=False)
+            except NeedsLogin as e:
+                results.append({"id": prod.id, "error": str(e)})
+                notify(f"⚠️ 자동 업로드 중단: {e}", True)
+                break
+            except Exception as e:  # noqa: BLE001
+                log.exception("자동 업로드 실패: production %d", prod.id)
+                results.append({"id": prod.id, "error": f"{type(e).__name__}: {e}"})
+                continue
+            prod.youtube_id, prod.status = yt_id, "uploaded"
+            s.commit()
+            uploaded_today += 1
+            results.append({"id": prod.id, "youtube": f"https://youtu.be/{yt_id}", "title": meta.get("title", "")})
+            log.info("자동 업로드 완료: %s https://youtu.be/%s", meta.get("title", ""), yt_id)
+        ok = [r for r in results if r.get("youtube")]
+        if results:
+            notify(f"📤 자동 업로드 {len(ok)}개 완료 ({settings.publish.privacy})\n"
+                   + "\n".join(f"- {r.get('title', '')} {r['youtube']}" for r in ok)
+                   + ("\n" + "\n".join(f"- 건너뜀/실패: {r.get('skipped') or r.get('error')}"
+                                         for r in results if not r.get("youtube")) if len(ok) < len(results) else ""),
+                   settings.notify.enabled)
+    finally:
+        s.close()
+    return results
 
 
 def _ctx_for_script(script: Script, settings=None) -> RunContext:

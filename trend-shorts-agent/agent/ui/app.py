@@ -407,6 +407,46 @@ elif page == PAGES[4]:
         st.success(uninstall_schedule())
     st.caption(f"오늘 실행 필요 여부: {'예' if is_due(settings) else '아니오 (이미 실행했거나 예정 시각 전)'}")
 
+    st.subheader("🤖 완전 자동 모드")
+    st.caption("매일 정해진 시각: 수집 → 대본 → 팩트체크 → **자동 승인**(리스크 표시 없는 상위 N개) → **자동 제작** → **자동 업로드**")
+    from agent.publish.youtube_upload import client_secret_path, token_path
+    full_now = (not settings.review.require_approval) and settings.publish.auto_upload
+    with st.form("fullauto"):
+        PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구"}
+        profs = st.multiselect("매일 만들 분야", list(PROF), settings.schedule.profiles or ["general"],
+                               format_func=PROF.get)
+        auto_approve = st.toggle("자동 승인 (사람 검토 없이 제작)", not settings.review.require_approval,
+                                 help="명예훼손·의료·투자·신뢰도 낮음 등 리스크 표시가 있는 대본은 자동 승인하지 않습니다")
+        top_n = st.number_input("분야마다 자동 제작할 영상 수", 1, 5, int(settings.review.auto_produce_top_n))
+        auto_up = st.toggle("자동 업로드", settings.publish.auto_upload,
+                            help="YouTube 계정 연결이 되어 있어야 합니다. 미리보기(기사 사진) 영상은 올리지 않습니다")
+        PRIV = {"private": "비공개 (추천 — 확인 후 Studio 에서 공개)", "unlisted": "일부 공개", "public": "공개"}
+        priv = st.selectbox("업로드 공개 상태", list(PRIV), index=list(PRIV).index(settings.publish.privacy)
+                            if settings.publish.privacy in PRIV else 0, format_func=PRIV.get)
+        max_up = st.number_input("하루 최대 업로드 수 (1회 ≈ YouTube 쿼터 1,600)", 1, 5,
+                                 int(settings.publish.max_uploads_per_day))
+        if st.form_submit_button("저장", type="primary"):
+            save_local_settings({"schedule": {"profiles": profs or ["general"]},
+                                 "review": {"require_approval": not auto_approve, "auto_produce_top_n": int(top_n)},
+                                 "publish": {"auto_upload": auto_up, "privacy": priv,
+                                             "max_uploads_per_day": int(max_up)}})
+            st.success("저장했습니다. 자동 실행이 등록되어 있지 않다면 위의 [자동 실행 등록] 을 눌러 주세요.")
+            st.rerun()
+    if full_now:
+        st.success(f"🤖 완전 자동 모드 켜짐 — 매일 {settings.schedule.run_at} · 분야: "
+                   f"{', '.join(settings.schedule.profiles)} · 분야마다 {settings.review.auto_produce_top_n}개 · "
+                   f"{settings.publish.privacy} 업로드")
+    warns = []
+    if settings.publish.auto_upload and not token_path().exists():
+        warns.append("YouTube 계정이 연결되어 있지 않아 자동 업로드가 되지 않습니다 (⚙️ 설정 ▸ YouTube 업로드)")
+    if settings.publish.auto_upload and settings.publish.privacy != "private":
+        warns.append("심사(API 감사)를 받지 않은 프로젝트로 올린 영상은 YouTube 가 '비공개'로 잠급니다")
+    if settings.publish.auto_upload and settings.production.article_images == "preview":
+        warns.append("기사 사진 '미리보기' 모드라 해당 영상은 업로드되지 않습니다 (⚙️ 설정 ▸ 📷 기사 사진 사용)")
+    for w in warns:
+        st.warning(w)
+    st.caption("PC 가 켜져 있어야 실행됩니다. 결과는 Slack/Telegram 알림(설정 시)과 🎬 만든 영상에서 확인하세요.")
+
 # ================================================================ 점검
 elif page == PAGES[5]:
     st.header("🩺 환경 점검")

@@ -91,7 +91,19 @@ def daily_job(settings: Settings | None = None, run_fn=None, if_due: bool = Fals
         with file_lock(settings.data_dir / "daily.lock"):
             if marker.exists():
                 return None
-            _run_with_retry(run_fn, run_date, settings, sleep or time.sleep)
+            from .pipeline import next_batch
+            errors = []
+            for prof in settings.schedule.profiles or ["general"]:
+                name = run_date if prof == "general" else next_batch(settings, profile=prof)
+                try:
+                    _run_with_retry(run_fn, name, settings, sleep or time.sleep)
+                except Exception as e:  # noqa: BLE001  한 분야 실패가 다른 분야를 막지 않게
+                    if len(settings.schedule.profiles or ["general"]) == 1:
+                        raise
+                    log.exception("자동 실행 실패: %s", prof)
+                    errors.append(f"{prof}: {e}")
+            if errors:
+                notify("⚠️ 일부 분야 자동 실행 실패\n" + "\n".join(errors), True)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("ok", encoding="utf-8")
             return run_date
