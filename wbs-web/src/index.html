@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WBS 진척관리 (엑셀 웹 편집기)</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">WBS 진척관리</div>
+    <div class="file" id="fileName"></div>
+    <div class="spacer"></div>
+    <span id="editCount" class="badge"></span>
+    <button id="btnUndo" class="btn ghost" title="되돌리기 (Ctrl+Z)" disabled>되돌리기</button>
+    <button id="btnReset" class="btn ghost" title="모든 수정을 취소하고 원본으로" disabled>수정 취소</button>
+    <label class="btn" title="다른 xlsx 파일 열기 (끌어다 놓기도 가능)">엑셀 열기<input id="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+    <button id="btnSave" class="btn primary" title="현재 내용을 원본과 같은 형태의 엑셀로 저장 (Ctrl+S)">엑셀 저장</button>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="시트"></nav>
+  <div class="sheetbar" id="sheetbar"></div>
+  <div class="fbar">
+    <div class="addr" id="addr"></div>
+    <div class="fx">fx</div>
+    <input id="fin" readonly spellcheck="false" autocomplete="off">
+    <div class="dvhint" id="dvhint"></div>
+  </div>
+  <main class="wrap" id="wrap" tabindex="0"></main>
+  <section class="landing">
+    <h1>WBS 진척관리 엑셀 웹 편집기</h1>
+    <p>WBS 엑셀(xlsx) 파일을 열면 시트별 화면으로 보고 값을 수정할 수 있습니다.<br>
+    <b>엑셀 저장</b>을 누르면 서식·수식·차트가 그대로인 원본 형태의 엑셀로 저장됩니다.</p>
+    <button id="openBig" class="btn primary big">엑셀 파일 열기</button>
+    <p class="muted">또는 파일을 이 창에 끌어다 놓으세요. 파일은 브라우저 안에서만 처리되며 서버로 전송되지 않습니다.</p>
+  </section>
+</div>
+<div id="toast"></div>
+<div id="dropzone"><div>여기에 xlsx 파일을 놓으세요</div></div>
+<script>window.__WBS_TEMPLATE__ = /*__TEMPLATE__*/null;</script>
+<script>/*__JS__*/</script>
+</body>
+</html>
