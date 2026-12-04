@@ -61,3 +61,33 @@ def font(size: int, preferred: str = "") -> ImageFont.FreeTypeFont:
 
 def family_name(preferred: str = "") -> str:
     return font(20, preferred).getname()[0]
+
+
+JA_OS_FONTS = [
+    r"C:\Windows\Fonts\YuGothB.ttc", r"C:\Windows\Fonts\meiryob.ttc", r"C:\Windows\Fonts\YuGothM.ttc",
+    r"C:\Windows\Fonts\meiryo.ttc", r"C:\Windows\Fonts\BIZ-UDGothicB.ttc", r"C:\Windows\Fonts\msgothic.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+]
+
+
+@lru_cache(maxsize=1)
+def find_ja_font() -> str:
+    """일본어(히라가나·가타카나)가 들어 있는 폰트. assets/fonts 의 *JP* → Windows 유고딕/메이리오 → Noto Sans CJK JP.
+    한국어 폰트(맑은 고딕 등)는 가나 글자가 없어 네모(□)로 나오므로 따로 찾는다."""
+    local = sorted(p for p in (PROJECT_ROOT / "assets" / "fonts").glob("*.[ot]t[fc]")
+                   if "jp" in p.name.lower() or "japan" in p.name.lower())
+    if local:
+        return str(local[0])
+    for cand in JA_OS_FONTS:
+        if Path(cand).exists():
+            return cand
+    for pattern in ("Noto Sans CJK JP:style=Bold", "Noto Sans JP:style=Bold", "Noto Sans CJK JP"):
+        try:
+            out = subprocess.run(["fc-match", "-f", "%{file}|%{family}", pattern],
+                                 capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            break
+        path, family = (out.split("|") + [""])[:2]
+        if path and "JP" in family:
+            return path
+    return ""

@@ -15,13 +15,19 @@ class Cue:
     text: str
 
 
+from .jatext import balanced_cut, cut_point, is_japanese
+
+JA_END = ("。", "？", "！", "?", "!")
+
+
 def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6) -> list[Cue]:
     cues: list[Cue] = []
     buf: list[Word] = []
+    sep = "" if any(is_japanese(w.text) for w in words) else " "   # 일본어는 띄어쓰기 없이 붙임
 
     def flush():
         if buf:
-            cues.append(Cue(buf[0].start, buf[-1].end, " ".join(w.text for w in buf)))
+            cues.append(Cue(buf[0].start, buf[-1].end, sep.join(w.text for w in buf)))
             buf.clear()
 
     for w in words:
@@ -29,17 +35,17 @@ def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6) -> 
         # 한 단어가 너무 길면 강제로 쪼갠다
         while len(text) > max_chars:
             flush()
-            part = text[:max_chars]
+            part = text[:cut_point(text, max_chars)] if sep == "" else text[:max_chars]
             frac = len(part) / len(text)
             mid = w.start + (w.end - w.start) * frac
             cues.append(Cue(w.start, mid, part))
-            w = Word(text[max_chars:], mid, w.end)
+            w = Word(text[len(part):], mid, w.end)
             text = w.text
-        cand = " ".join([*(x.text for x in buf), text])
+        cand = sep.join([*(x.text for x in buf), text])
         if buf and len(cand) > max_chars:
             flush()
         buf.append(Word(text, w.start, w.end))
-        if text.endswith((".", "?", "!", "요", "다.")) and len(" ".join(x.text for x in buf)) >= max_chars * 0.6:
+        if text.endswith((".", "?", "!", "요", "다.") + JA_END) and len(sep.join(x.text for x in buf)) >= max_chars * 0.6:
             flush()
     flush()
     for i, c in enumerate(cues):  # 너무 짧은 자막은 다음 자막 시작 전까지 늘림
@@ -78,6 +84,9 @@ def _highlight(text: str) -> str:
 
 def _two_lines(text: str) -> str:
     """13자 넘으면 가운데에 가까운 띄어쓰기에서 두 줄로."""
+    if len(text) > 13 and " " not in text and is_japanese(text):   # 일본어: 가운데 가까운 '、' 또는 글자 수 절반
+        cut = balanced_cut(text)
+        return text[:cut] + "\\N" + text[cut:]
     if len(text) <= 13 or " " not in text:
         return text
     mid = len(text) / 2

@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from ..config import env
+from .jatext import wrap
 from .fonts import font
 
 log = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ def typography_card(text: str, query: str, size: tuple[int, int], out: Path, fon
     d = ImageDraw.Draw(img)
     label = text or query
     f = font(130, font_path)
-    lines = textwrap.wrap(label, 7) or [label]
+    lines = wrap(label, 7) or [label]
     y = h // 2 - len(lines) * 80
     for line in lines:
         tw = d.textlength(line, font=f)
@@ -429,7 +430,7 @@ def title_overlay(text: str, size: tuple[int, int], out: Path, font_path: str = 
     img.save(out)
 
 
-def cta_overlay(overlay_path: Path, style: str, font_path: str = "", y_ratio: float = 0.60) -> None:
+def cta_overlay(overlay_path: Path, style: str, font_path: str = "", y_ratio: float = 0.60, lang: str = "ko") -> None:
     """마지막 장면 오버레이(상단 타이틀 PNG)에 [▶ 구독] [♥ 좋아요] 버튼 그래픽(또는 인사)을 합성."""
     img = Image.open(overlay_path).convert("RGBA")
     w, h = img.size
@@ -437,7 +438,8 @@ def cta_overlay(overlay_path: Path, style: str, font_path: str = "", y_ratio: fl
     f = font(76, font_path)
     y = int(h * y_ratio)
     if style == "direct":
-        buttons = [("▶ 구독", (230, 33, 23), (255, 255, 255)), ("♥ 좋아요", (255, 255, 255), (30, 30, 30))]
+        names = ("▶ 登録", "♥ 高評価") if lang == "ja" else ("▶ 구독", "♥ 좋아요")
+        buttons = [(names[0], (230, 33, 23), (255, 255, 255)), (names[1], (255, 255, 255), (30, 30, 30))]
         widths = [d.textlength(t, font=f) + 90 for t, _, _ in buttons]
         x = (w - sum(widths) - 40) / 2
         for (t, bg, fg), bw in zip(buttons, widths):
@@ -446,7 +448,7 @@ def cta_overlay(overlay_path: Path, style: str, font_path: str = "", y_ratio: fl
             d.text((x + 45, y + 16), t, font=f, fill=fg)
             x += bw + 40
     else:  # soft: 다정한 인사
-        t = "또 만나요! 👋".replace("👋", "~")
+        t = "またね！" if lang == "ja" else "또 만나요!~"
         tw = d.textlength(t, font=f)
         d.rounded_rectangle(((w - tw) / 2 - 50, y, (w + tw) / 2 + 50, y + 120), 60, fill=(255, 196, 0, 240))
         d.text(((w - tw) / 2, y + 16), t, font=f, fill=(40, 30, 0))
@@ -469,7 +471,7 @@ def frame_background(video_title: str, label: str, size: tuple[int, int], out: P
     if d.textlength(video_title, font=f) <= max_w:
         lines = [video_title]
     else:
-        lines = textwrap.wrap(video_title, max(len(video_title) // 2 + 2, 8))[:2]
+        lines = wrap(video_title, max(len(video_title) // 2 + 2, 8))[:2]
         f = fit_font(max(lines, key=len), max_w, int(76 * sy), font_path)
     y = int(150 * sy) if len(lines) == 2 else int(200 * sy)
     bottom = y
@@ -511,7 +513,7 @@ def style_overlay(style: str, video_title: str, text: str, size: tuple[int, int]
         band = int(h * 0.17)
         d.rectangle((0, 0, w, band), fill=(0, 0, 0, 235))
         f = font(78, font_path)
-        lines = textwrap.wrap(video_title, 13)[:2] or [""]
+        lines = wrap(video_title, 13)[:2] or [""]
         y = (band - len(lines) * 96) // 2 + 6
         for line in lines:
             tw = d.textlength(line, font=f)

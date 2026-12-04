@@ -63,6 +63,9 @@ def check_script(ctx, topic: Topic, script: dict) -> tuple[dict, list[dict]]:
     prompt = load_prompt("fact_check", script=json.dumps(script["scenes"], ensure_ascii=False, indent=1),
                          research=research_brief(topic.research or {}), min_chars=int(t * 0.9),
                          max_chars=int(t * 1.1))
+    if sc.language == "ja":
+        prompt += ("\n\n※ 이 대본은 일본 시청자용 일본어 대본이다. 고치는 narration·on_screen_text 는 반드시 자연스러운 일본어로 쓰고, "
+                   "flags 의 note 는 한국어로 쓴다.")
     data, _ = ctx.llm.complete_json(prompt, schema=FACT_SCHEMA)
     checked = dict(script)
     if data.get("scenes"):

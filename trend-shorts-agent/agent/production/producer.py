@@ -196,8 +196,8 @@ def article_images(script_row, mode: str, fetch=None) -> tuple[list[dict], str]:
     return [], f"기사 {len(articles)}건에서 쓸 만한 사진을 찾지 못함 (사진이 없거나 사이트가 막음)"
 
 
-def credit_text(script: dict) -> str:
-    """화면 출처 표기: '자료: 연합뉴스·KBS 외'."""
+def credit_text(script: dict, lang: str = "ko") -> str:
+    """화면 출처 표기: '자료: 연합뉴스·KBS 외' (일본어: '出典: NHK・朝日新聞 ほか')."""
     pubs = []
     for d in script.get("source_details", []):
         p = (d.get("publisher") or "").strip()
@@ -205,30 +205,45 @@ def credit_text(script: dict) -> str:
             pubs.append(p)
     if not pubs:
         return ""
+    if lang == "ja":
+        return "出典: " + "・".join(pubs[:2]) + (" ほか" if len(pubs) > 2 else "")
     return "자료: " + "·".join(pubs[:2]) + (" 외" if len(pubs) > 2 else "")
 
 
+DESC_TEXT = {
+    "ko": {"cta": "👍 영상이 도움이 됐다면 좋아요와 구독, 🔔 알림 설정 부탁드려요!", "kids": "👨‍👩‍👧 보호자와 함께 시청해 주세요.",
+           "articles": "📰 이 영상은 아래 기사를 참고해 제작했습니다", "sources": "📚 출처", "photo": "사진",
+           "original": "원문", "credits": "🎞 영상·이미지 출처", "music": "🎵 음악",
+           "ai": "※ 이 영상은 AI 도구(대본 작성·음성 합성)를 활용해 제작되었습니다."},
+    "ja": {"cta": "👍 役に立ったら高評価とチャンネル登録、🔔 通知設定をお願いします！", "kids": "👨‍👩‍👧 保護者の方と一緒にご覧ください。",
+           "articles": "📰 この動画は以下の記事を参考に制作しました", "sources": "📚 出典", "photo": "写真",
+           "original": "元記事", "credits": "🎞 映像・画像の出典", "music": "🎵 音楽",
+           "ai": "※ この動画はAIツール（台本作成・音声合成）を活用して制作しています。"},
+}
+
+
 def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_style: str = "direct",
-                      kids: bool = False) -> str:
+                      kids: bool = False, lang: str = "ko") -> str:
+    T = DESC_TEXT.get(lang, DESC_TEXT["ko"])
     lines = [script.get("title", ""), ""]
     if cta_style == "direct":
-        lines += ["👍 영상이 도움이 됐다면 좋아요와 구독, 🔔 알림 설정 부탁드려요!", ""]
+        lines += [T["cta"], ""]
     if kids:
-        lines += ["👨‍👩‍👧 보호자와 함께 시청해 주세요.", ""]
+        lines += [T["kids"], ""]
     details = [d for d in script.get("source_details", []) if d.get("url")]
     if details:
-        lines += ["📰 이 영상은 아래 기사를 참고해 제작했습니다"]
+        lines += [T["articles"]]
         for d in details:
             head = " ".join(x for x in (d.get("publisher", ""), f"「{d['title']}」" if d.get("title") else "") if x)
             lines.append(f"- {head} {d['url']}".replace("-  ", "- "))
     else:
-        lines += ["📚 출처"] + [f"- {u}" for u in script.get("sources", [])]
+        lines += [T["sources"]] + [f"- {u}" for u in script.get("sources", [])]
     credits = []
     for v in visuals:
         if v.get("source") == "wikimedia_commons":  # CC BY/BY-SA 는 저작자·라이선스 표기 의무
             c = f"\"{v.get('title', '').removeprefix('File:')}\" by {v.get('author')}, {v.get('license')}, via Wikimedia Commons {v.get('page', '')}"
         elif v.get("source") == "article":
-            c = f"사진: {v.get('author', '')} — {v.get('license', '')} (원문 {v.get('page', '')})"
+            c = f"{T['photo']}: {v.get('author', '')} — {v.get('license', '')} ({T['original']} {v.get('page', '')})"
         elif v.get("source") in ("pexels", "pixabay"):
             c = f"{v['source'].capitalize()} — {v.get('author', '')} {v.get('page', '')}"
         else:
@@ -236,10 +251,10 @@ def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_sty
         if c.strip() not in credits:
             credits.append(c.strip())
     if credits:
-        lines += ["", "🎞 영상·이미지 출처"] + [f"- {c}" for c in credits]
+        lines += ["", T["credits"]] + [f"- {c}" for c in credits]
     if bgm_meta.get("type") == "library" and bgm_meta.get("attribution"):
-        lines += ["", f"🎵 음악: {bgm_meta['attribution']}"]
-    lines += ["", "※ 이 영상은 AI 도구(대본 작성·음성 합성)를 활용해 제작되었습니다.", "", " ".join(script.get("hashtags", []))]
+        lines += ["", f"{T['music']}: {bgm_meta['attribution']}"]
+    lines += ["", T["ai"], "", " ".join(script.get("hashtags", []))]
     return "\n".join(lines)
 
 
@@ -264,7 +279,8 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         starts, durs, words, total = build_narration(results, narration)
         # 2) 비주얼 + 상단 타이틀
         visuals, clips = [], []
-        credit = credit_text(script) if p.show_source_credit else ""
+        lang = s.script.language
+        credit = credit_text(script, lang) if p.show_source_credit else ""
         fetcher = VisualFetcher(p.visual_sources, size, p.font_path, clients=stock_search,
                                 max_per_subject=p.commons_max_per_subject, max_clip_mb=p.max_clip_mb)
         fetcher.article_images, photo_reason = article_images(script_row, p.article_images)
@@ -289,9 +305,9 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
                     from PIL import Image as _Img
                     top = work / "cta_top.png"
                     _Img.new("RGBA", size, (0, 0, 0, 0)).save(top)
-                    cta_overlay(top, s.script.cta_style, p.font_path, y_ratio=0.572)
+                    cta_overlay(top, s.script.cta_style, p.font_path, y_ratio=0.572, lang=lang)
                 else:
-                    cta_overlay(ov, s.script.cta_style, p.font_path)
+                    cta_overlay(ov, s.script.cta_style, p.font_path, lang=lang)
             clip = work / f"clip_{sc['idx']:02d}.mp4"
             composer.render_scene(Path(vis["path"]), ov, dur, clip, sc["idx"], size, p.fps, kind=vis["kind"],
                                   style=p.style, cartoonize=p.style == "cartoon" and not vis.get("cartoon_native")
@@ -331,7 +347,9 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         # 6) 메타
         meta = {
             "title": script.get("title", ""),
-            "description": build_description(script, visuals, bgm_meta, s.script.cta_style, s.profile == "kids"),
+            "description": build_description(script, visuals, bgm_meta, s.script.cta_style, s.profile == "kids",
+                                             lang=s.script.language),
+            "language": s.script.language,
             "hashtags": script.get("hashtags", []),
             "sources": script.get("sources", []),
             "visuals": visuals,

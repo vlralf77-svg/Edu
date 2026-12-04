@@ -41,6 +41,13 @@ SCRIPT_SCHEMA = {
 }
 
 
+SCRIPT_SCHEMA_JA = {  # 🇯🇵 일본어 대본: 검토용 한국어 제목·요약 추가
+    **SCRIPT_SCHEMA,
+    "properties": {**SCRIPT_SCHEMA["properties"], "title_ko": {"type": "string"}, "summary_ko": {"type": "string"}},
+    "required": SCRIPT_SCHEMA["required"] + ["title_ko", "summary_ko"],
+}
+
+
 def narration_text(script: dict) -> str:
     return " ".join(s["narration"].strip() for s in script.get("scenes", []))
 
@@ -103,9 +110,12 @@ def ensure_cta(script: dict, sc) -> dict:
         return script
     last = script["scenes"][-1]
     n = last.get("narration", "")
-    if sc.cta_style == "direct" and not ("구독" in n and "좋아요" in n):
+    ja = getattr(sc, "language", "ko") == "ja"
+    has_direct = ("登録" in n and "高評価" in n) if ja else ("구독" in n and "좋아요" in n)
+    has_soft = any(w in n for w in (("また", "会いましょう", "次の動画") if ja else ("만나요", "안녕", "다음에")))
+    if sc.cta_style == "direct" and not has_direct:
         last["narration"] = (n.rstrip() + " " + sc.cta_text).strip()
-    elif sc.cta_style == "soft" and not any(w in n for w in ("만나요", "안녕", "다음에")):
+    elif sc.cta_style == "soft" and not has_soft:
         last["narration"] = (n.rstrip() + " " + sc.cta_soft_text).strip()
     script["cta_style"] = sc.cta_style
     return script
@@ -137,7 +147,8 @@ def write_for_topic(ctx, topic: Topic) -> dict:
             max_seconds=sc.max_seconds,
             min_chars=int(target * 0.93), max_chars=int(target * 1.07), cta=cta_instruction(sc), tone=sc.tone, topic=topic.title, angles=" / ".join(topic.angle_ideas or []),
             research=research_brief(topic.research or {}), feedback=feedback)
-        data, _ = ctx.llm.complete_json(prompt, schema=SCRIPT_SCHEMA)
+        ja = sc.language == "ja"
+        data, _ = ctx.llm.complete_json(prompt, schema=SCRIPT_SCHEMA_JA if ja else SCRIPT_SCHEMA)
         script = normalize_script(data, topic.key, sc.chars_per_second, allowed)
         n = script["char_count"]
         if length_ok(n, target):

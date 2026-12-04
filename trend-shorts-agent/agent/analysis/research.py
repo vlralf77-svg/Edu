@@ -105,8 +105,11 @@ class SerperSearch(_HTTPSearch):
 class NewsRSSSearch(_HTTPSearch):
     """구글 뉴스 RSS (무료, 키 불필요). 최근 며칠 한국어 기사 제목·언론사·요약."""
 
-    def __init__(self, days: int = 3, http: httpx.Client | None = None):
+    LOCALE = {"ko": ("ko", "KR", "KR:ko"), "ja": ("ja", "JP", "JP:ja")}
+
+    def __init__(self, days: int = 3, http: httpx.Client | None = None, lang: str = "ko"):
         self.days = days
+        self.hl, self.gl, self.ceid = self.LOCALE.get(lang, self.LOCALE["ko"])
         self.http = http or httpx.Client(timeout=20, follow_redirects=True,
                                          headers={"User-Agent": "Mozilla/5.0 trend-shorts-agent"})
 
@@ -116,7 +119,7 @@ class NewsRSSSearch(_HTTPSearch):
         import re as _re
         import xml.etree.ElementTree as ET
         r = self.http.get("https://news.google.com/rss/search",
-                          params={"q": f"{query} when:{self.days}d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+                          params={"q": f"{query} when:{self.days}d", "hl": self.hl, "gl": self.gl, "ceid": self.ceid})
         r.raise_for_status()
         out = []
         for item in ET.fromstring(r.content).iter("item"):
@@ -175,8 +178,15 @@ class NaverNewsSearch(_HTTPSearch):
         return out
 
 
+def make_searcher(provider: str, settings) -> _HTTPSearch:
+    cls = {"tavily": TavilySearch, "serper": SerperSearch, "naver": NaverNewsSearch}.get(provider)
+    return cls() if cls else NewsRSSSearch(lang=settings.script.language)
+
+
 def resolve_provider(settings) -> str:
     p = settings.research.provider
+    if settings.script.language != "ko" and p in ("auto", "naver"):   # 네이버 뉴스는 한국 기사만
+        return "llm" if settings.llm.provider == "claude" else "news"
     if p == "auto":
         if env("NAVER_CLIENT_ID") and env("NAVER_CLIENT_SECRET"):
             return "naver"          # 원문 기사 주소를 바로 주는 네이버 뉴스 우선
@@ -230,11 +240,10 @@ def research_topic(ctx, topic: dict, searcher: _HTTPSearch | None = None, fetch=
             provider = "news"
 
     if searcher is None:
-        searcher = {"tavily": TavilySearch, "serper": SerperSearch, "naver": NaverNewsSearch}.get(
-            provider, NewsRSSSearch)()
+        searcher = make_searcher(provider, s)
     queries = [topic["title"]] + [f"{topic['title']} {a}" for a in topic.get("angle_ideas", [])]
     if provider in ("tavily", "serper"):
-        queries.insert(1, f"{topic['title']} 공식 발표")
+        queries.insert(1, f"{topic['title']} {'公式発表' if s.script.language == 'ja' else '공식 발표'}")
     results: list[dict] = []
     seen: set[str] = set()
     for q in queries[: s.research.searches_per_topic]:
@@ -307,8 +316,7 @@ def research_from_article(ctx, art: dict, searcher: _HTTPSearch | None = None) -
                 "snippet": (art.get("description", "") + " / " + art.get("text", "")).replace("\n", " / ")[:3500]}]
     provider = resolve_provider(s)
     if searcher is None:
-        searcher = {"tavily": TavilySearch, "serper": SerperSearch, "naver": NaverNewsSearch}.get(
-            provider, NewsRSSSearch)()
+        searcher = make_searcher(provider, s)
     try:
         for r in searcher.search(art["title"][:60]):
             if r["url"] != art["url"] and len(results) < 9:

@@ -119,6 +119,10 @@ if page == PAGES[0]:
                  help="축구 인기 영상만 모아 결과·기록·이적 소식으로 30~40초 대본 → 상단 제목 띠, 큰 단어 자막(숫자 노란 강조), "
                       "핵심 숫자 카드, 흔들림·'휙' 효과음, 진행 막대 (실제 경기 영상은 저작권 때문에 사용 안 함)"):
         start_job("run-daily", ["run-daily", "--soccer"])
+    if b2.button("🇯🇵 일본 숏츠 만들기 (일본어)", use_container_width=True,
+                 help="일본 YouTube 인기 영상 수집 → 일본 뉴스로 조사 → 일본어 대본·일본어 자막·일본어 음성(Nanami)으로 제작. "
+                      "검토 화면에는 한국어 제목·요약이 함께 나옵니다"):
+        start_job("run-daily", ["run-daily", "--japan"])
     st.caption("② 분석이 끝나면 **✅ 후보 검토** 메뉴에서 승인 → ③ 제작")
     if b3.button(f"③ 승인된 영상 {len(approved)}개 제작", use_container_width=True, disabled=not approved):
         start_job("produce", ["produce", "--approved"])
@@ -172,8 +176,9 @@ if page == PAGES[0]:
         urls_txt = st.text_area("뉴스 기사 주소 (한 줄에 하나, 최대 5개)", height=100,
                                 placeholder="https://www.yna.co.kr/view/AKR2026...\nhttps://news.naver.com/...")
         cc1, cc2 = st.columns([2, 1])
-        prof = cc1.radio("분야", ["general", "kids", "soccer"], horizontal=True,
-                         format_func={"general": "일반", "kids": "🧒 어린이", "soccer": "⚽ 축구"}.get)
+        prof = cc1.radio("분야", ["general", "kids", "soccer", "japan"], horizontal=True,
+                         format_func={"general": "일반", "kids": "🧒 어린이", "soccer": "⚽ 축구",
+                                      "japan": "🇯🇵 일본어"}.get)
         go = cc2.form_submit_button("📰 이 기사로 영상 만들기", type="primary", use_container_width=True)
     if go:
         urls = [u.strip() for u in urls_txt.splitlines() if u.strip().startswith("http")]
@@ -390,6 +395,10 @@ elif page == PAGES[3]:
             cta = st.selectbox("일반 영상 마무리", list(CTA), index=list(CTA).index(s.script.cta_style)
                                if s.script.cta_style in CTA else 0, format_func=CTA.get)
             cta_text = st.text_input("구독 요청 문장", s.script.cta_text)
+            JV = {"ja-JP-NanamiNeural": "나나미 (여성, 밝은 뉴스톤)", "ja-JP-KeitaNeural": "케이타 (남성, 차분한 톤)"}
+            jvoice = st.selectbox("🇯🇵 일본 영상 음성 (Edge 무료 음성일 때. ElevenLabs 는 같은 목소리로 일본어를 읽음)", list(JV),
+                                  index=list(JV).index(s.japan.edge_voice) if s.japan.edge_voice in JV else 0,
+                                  format_func=JV.get)
             kcta = st.selectbox("🧒 어린이 영상 마무리 (아이에게 구독을 조르는 표현은 YouTube 어린이 콘텐츠 품질 기준상 불이익 가능)",
                                 list(CTA), index=list(CTA).index(s.kids.cta_style) if s.kids.cta_style in CTA else 1,
                                 format_func=CTA.get)
@@ -406,6 +415,7 @@ elif page == PAGES[3]:
                 "script": {"cta_style": cta, "cta_text": cta_text.strip() or s.script.cta_text},
                 "kids": {"cta_style": kcta},
                 "soccer": {"style": sstyle},
+                "japan": {"edge_voice": jvoice},
             })
             st.success("저장했습니다. (실행 시각을 바꿨다면 ⏰ 자동 실행에서 다시 등록하세요)")
             st.rerun()
@@ -440,7 +450,7 @@ elif page == PAGES[4]:
     from agent.publish.youtube_upload import client_secret_path, token_path
     full_now = (not settings.review.require_approval) and settings.publish.auto_upload
     with st.form("fullauto"):
-        PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구"}
+        PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구", "japan": "🇯🇵 일본 (일본어)"}
         profs = st.multiselect("매일 만들 분야", list(PROF), settings.schedule.profiles or ["general"],
                                format_func=PROF.get)
         auto_approve = st.toggle("자동 승인 (사람 검토 없이 제작)", not settings.review.require_approval,

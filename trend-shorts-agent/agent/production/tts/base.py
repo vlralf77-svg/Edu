@@ -46,7 +46,7 @@ def wav_duration(path: Path) -> float:
 
 def proportional_words(text: str, duration: float, lead: float = 0.05) -> list[Word]:
     """타임스탬프를 주지 않는 provider 용: 글자 수 비례로 단어 시간 추정."""
-    tokens = text.split()
+    tokens = [t for tok in text.split() for t in re.findall(r"[^、。！？]+[、。！？]*|[、。！？]+", tok)]
     weights = [len(re.sub(r"\W", "", t)) + 1 for t in tokens]
     total = sum(weights) or 1
     span = max(duration - 2 * lead, 0.1)
@@ -71,6 +71,9 @@ def chars_to_words(chars: list[str], starts: list[float], ends: list[float]) -> 
             ws = s
         buf += c
         we = e
+        if c in "、。！？":   # 띄어쓰기 없는 일본어는 문장부호에서 끊기
+            words.append(Word(buf, ws, we))
+            buf, ws = "", None
     if buf:
         words.append(Word(buf, ws, we))
     return words

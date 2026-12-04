@@ -41,6 +41,8 @@ def render_review(settings, box=None) -> None:
             c1, c2 = st.columns([3, 2])
             with c1:
                 st.subheader(j.get("title", ""))
+                if j.get("title_ko") or j.get("summary_ko"):   # 🇯🇵 일본어 대본: 한국어 번역·요약
+                    st.info(f"🇰🇷 {j.get('title_ko', '')}\n\n{j.get('summary_ko', '')}")
                 st.caption(" ".join(j.get("hashtags", [])))
                 edited_scenes = []
                 for sc in j.get("scenes", []):

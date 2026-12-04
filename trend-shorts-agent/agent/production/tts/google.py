@@ -23,7 +23,7 @@ class GoogleTTS(TTSProvider):
         t = self.tts
         resp = self.client.synthesize_speech(
             input=t.SynthesisInput(text=text),
-            voice=t.VoiceSelectionParams(language_code="ko-KR", name=self.voice),
+            voice=t.VoiceSelectionParams(language_code="-".join(self.voice.split("-")[:2]) or "ko-KR", name=self.voice),
             audio_config=t.AudioConfig(audio_encoding=t.AudioEncoding.LINEAR16, sample_rate_hertz=44100,
                                        speaking_rate=speed),
         )

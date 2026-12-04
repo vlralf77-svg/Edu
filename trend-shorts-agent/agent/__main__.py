@@ -34,11 +34,13 @@ def _ctx(run: Optional[str]):
 def run_daily(run: Optional[str] = RunOpt, force: bool = ForceOpt,
               new: bool = typer.Option(False, "--new", help="같은 날 새로 한 번 더 (새 트렌드 수집, 앞에서 쓴 영상 제외)"),
               kids: bool = typer.Option(False, "--kids", help="🧒 어린이용 (어린이에게 맞는 영상만 수집·대본)"),
-              soccer: bool = typer.Option(False, "--soccer", help="⚽ 축구 (축구 관련 영상만 수집·대본)")):
+              soccer: bool = typer.Option(False, "--soccer", help="⚽ 축구 (축구 관련 영상만 수집·대본)"),
+              japan: bool = typer.Option(False, "--japan", help="🇯🇵 일본 (일본 인기 영상 수집 → 일본어 대본·자막·음성)")):
     """1~6단계 전체 (수집→클러스터→조사→대본→팩트체크→후보 리스트). 제작은 승인 대기."""
     from .pipeline import next_batch, run_daily as _run
-    if new or kids or soccer:
-        run = next_batch(get_settings(), profile="kids" if kids else "soccer" if soccer else "general")
+    if new or kids or soccer or japan:
+        run = next_batch(get_settings(), profile="kids" if kids else "soccer" if soccer else "japan" if japan
+                         else "general")
         typer.echo(f"새 실행: {run}")
     d = _run(run, force)
     summary = get_settings().data_dir / "runs" / d / "summary.txt"
@@ -83,7 +85,7 @@ def excel_template(path: Path = typer.Argument(Path("data/엑셀양식_숏폼.xl
 
 @app.command("from-url")
 def from_url(urls: list[str] = typer.Argument(..., help="뉴스 기사 주소 (최대 5개)"),
-             profile: str = typer.Option("general", "--profile", help="general | kids | soccer")):
+             profile: str = typer.Option("general", "--profile", help="general | kids | soccer | japan")):
     """📰 기사 링크로 영상 대본 만들기 (기사 사실 추출 → 대본 → 팩트체크 → 검토 후보)"""
     from .pipeline import run_from_urls
     d = run_from_urls(urls, profile)

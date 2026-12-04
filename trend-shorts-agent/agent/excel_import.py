@@ -18,7 +18,7 @@ from .config import load_prompt
 log = logging.getLogger(__name__)
 COLUMNS = ["분야", "제목", "대본", "기사 링크", "화면 문구", "해시태그", "바로 제작"]
 PROFILE_KO = {"일반": "general", "": "general", "general": "general", "어린이": "kids", "키즈": "kids", "kids": "kids",
-              "축구": "soccer", "soccer": "soccer"}
+              "축구": "soccer", "soccer": "soccer", "일본": "japan", "일본어": "japan", "japan": "japan"}
 PLAN_SCHEMA = {
     "type": "object",
     "properties": {
@@ -121,7 +121,7 @@ def read_rows(path: Path) -> list[dict]:
         if not row["script"] and not row["links"]:
             continue  # 빈 줄
         if row["profile"] is None:
-            row["error"] = f"{n}번째 줄: 분야 '{get('분야')}' 를 알 수 없습니다 (일반/어린이/축구)"
+            row["error"] = f"{n}번째 줄: 분야 '{get('분야')}' 를 알 수 없습니다 (일반/어린이/축구/일본)"
         rows.append(row)
     return rows
 
@@ -161,7 +161,8 @@ def split_scenes(script: str, max_scenes: int = 7) -> list[str]:
 
 def plan_visuals(llm, narrations: list[str], title: str, profile: str, articles: list[dict]) -> dict:
     """AI 에게 장면별 화면만 정하게 함 (내레이션은 그대로). 실패하면 간단한 기본값."""
-    prompt = load_prompt("plan_scenes", profile={"general": "일반", "kids": "어린이", "soccer": "축구"}[profile],
+    prompt = load_prompt("plan_scenes", profile={"general": "일반", "kids": "어린이", "soccer": "축구",
+                                         "japan": "일본 (on_screen_text·title·hashtags 는 일본어로)"}[profile],
                          title=title or "(없음 — 정해 줘)",
                          articles=" / ".join(a.get("title", "") for a in articles if a.get("title")) or "-",
                          scenes="\n".join(f"{i + 1}. {t}" for i, t in enumerate(narrations)))
@@ -310,7 +311,8 @@ def summary_text(res: dict) -> str:
 
 # ---------------------------------------------------------------- 작업시트형 엑셀 (episodes·scenes·facts·references)
 EP_READY = {"대본완료", ""}
-CATEGORY_PROFILE = {"축구": "soccer", "스포츠·축구": "soccer", "어린이": "kids", "키즈": "kids"}
+CATEGORY_PROFILE = {"축구": "soccer", "스포츠·축구": "soccer", "어린이": "kids", "키즈": "kids", "일본": "japan",
+                    "일본어": "japan"}
 STOCK_TYPES = {"stock_video", "stock_image"}
 
 

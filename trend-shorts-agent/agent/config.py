@@ -20,7 +20,7 @@ class ScheduleCfg(BaseModel):
     run_at: str = "07:00"
     retry_count: int = 2          # 자동 실행이 실패하면 다시 시도할 횟수
     retry_wait_min: int = 20      # 재시도 전 대기(분)
-    profiles: list[str] = Field(default_factory=lambda: ["general"])  # 매일 돌릴 분야: general | kids | soccer
+    profiles: list[str] = Field(default_factory=lambda: ["general"])  # 매일 돌릴 분야: general | kids | soccer | japan
 
 
 class CollectCfg(BaseModel):
@@ -86,6 +86,7 @@ class ScriptCfg(BaseModel):
     cta_style: str = "direct"
     cta_text: str = "도움이 됐다면 좋아요와 구독 부탁드려요!"
     cta_soft_text: str = "오늘 이야기 재미있었나요? 다음에 또 신기한 이야기로 만나요!"
+    language: str = "ko"   # 대본·자막·음성·설명란 언어: ko | ja (🇯🇵 일본 실행이면 ja)
 
 
 class ProductionCfg(BaseModel):
@@ -185,10 +186,32 @@ class SoccerCfg(BaseModel):
     target_chars_ko: int = 200   # 약 35~40초 (짧고 빠르게)
 
 
+class JapanCfg(BaseModel):
+    """🇯🇵 일본 영상 실행에 덮어쓸 값 (실행 이름에 'japan' 이 들어가면 적용): 일본 인기 영상 수집 → 일본어 대본·자막·음성."""
+    region_code: str = "JP"
+    relevance_language: str = "ja"
+    category_ids: list[int] = Field(default_factory=list)       # 비우면 일본 인기 차트 전체
+    search_queries: list[str] = Field(default_factory=lambda: ["ニュース", "話題", "速報"])
+    exclude_keywords: list[str] = Field(default_factory=lambda: [
+        "パチンコ", "パチスロ", "競馬予想", "ギャンブル", "アダルト", "R18", "賭博", "カジノ", "暴露"])
+    min_view_count: int = 100_000
+    published_within_hours: int = 48
+    target_chars: int = 280          # 일본어 낭독 글자 수 (공백 제외) ≈ 50~55초
+    chars_per_second: float = 5.5    # 일본어 뉴스 낭독 속도 (약 330자/분)
+    tone: str = "テンポの良いニュース解説（です・ます調、親しみやすく）"
+    cta_text: str = "役に立ったら高評価とチャンネル登録お願いします！"
+    cta_soft_text: str = "今日の話、面白かったですか？また次の動画で会いましょう！"
+    edge_voice: str = "ja-JP-NanamiNeural"    # ja-JP-KeitaNeural(남성)
+    google_voice: str = "ja-JP-Neural2-B"
+    style: str = "frame"
+    font_path: str = ""              # 비우면 일본어 폰트 자동 탐색 (Windows: Yu Gothic / Meiryo)
+
+
 class Settings(BaseModel):
-    profile: str = "general"   # general | kids | soccer (실행마다 자동 결정)
+    profile: str = "general"   # general | kids | soccer | japan (실행마다 자동 결정)
     kids: KidsCfg = KidsCfg()
     soccer: SoccerCfg = SoccerCfg()
+    japan: JapanCfg = JapanCfg()
     schedule: ScheduleCfg = ScheduleCfg()
     collect: CollectCfg = CollectCfg()
     llm: LLMCfg = LLMCfg()
@@ -311,7 +334,34 @@ def save_env(updates: dict[str, str], path: Path | None = None) -> Path:
 
 
 def apply_profile(settings: Settings, profile: str) -> Settings:
-    """어린이용·축구 실행이면 수집·대본·음성 설정을 그 분야용으로 바꾼 복사본."""
+    """어린이용·축구·일본 실행이면 수집·대본·음성 설정을 그 분야용으로 바꾼 복사본."""
+    if profile == "japan":
+        s = settings.model_copy(deep=True)
+        j = s.japan
+        s.profile = "japan"
+        s.collect.region_code = j.region_code
+        s.collect.relevance_language = j.relevance_language
+        s.collect.category_ids = list(j.category_ids)
+        s.collect.search_queries = list(j.search_queries)
+        s.collect.include_keywords = []
+        s.collect.exclude_keywords = list(dict.fromkeys(s.collect.exclude_keywords + j.exclude_keywords))
+        s.collect.min_view_count = j.min_view_count
+        s.collect.published_within_hours = j.published_within_hours
+        s.script.language = "ja"
+        s.script.target_chars_ko = j.target_chars
+        s.script.chars_per_second = j.chars_per_second
+        s.script.tone = j.tone
+        s.script.cta_text = j.cta_text
+        s.script.cta_soft_text = j.cta_soft_text
+        s.production.edge_voice = j.edge_voice
+        if s.production.tts_provider == "google":
+            s.production.voice_id = j.google_voice
+        s.production.style = j.style
+        if s.production.article_images == "kogl_only":   # 공공누리는 한국 기관 사진 → 일본 기사엔 해당 없음
+            s.production.article_images = "off"
+        from .production.fonts import find_ja_font
+        s.production.font_path = j.font_path or find_ja_font() or s.production.font_path
+        return s
     if profile == "soccer":
         s = settings.model_copy(deep=True)
         c = s.soccer
@@ -351,12 +401,12 @@ def apply_profile(settings: Settings, profile: str) -> Settings:
     return s
 
 
-PROFILES = {"general": ("", "일반"), "kids": ("🧒", "어린이용"), "soccer": ("⚽", "축구")}
+PROFILES = {"general": ("", "일반"), "kids": ("🧒", "어린이용"), "soccer": ("⚽", "축구"), "japan": ("🇯🇵", "일본")}
 
 
 def profile_of(run_name: str) -> str:
     n = run_name or ""
-    return "kids" if "kids" in n else "soccer" if "soccer" in n else "general"
+    return "kids" if "kids" in n else "soccer" if "soccer" in n else "japan" if "japan" in n else "general"
 
 
 def profile_label(run_name: str) -> str:
