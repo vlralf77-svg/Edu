@@ -524,7 +524,9 @@ def cut_scene(film: Path, shots: list[tuple], out: Path, size: tuple[int, int], 
 
 
 # ---------------------------------------------------------------- 대본
-def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: int, n_scenes: int = 6) -> dict:
+def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: int, n_scenes: int = 6,
+         hook_seconds: int = 0) -> dict:
+    """hook_seconds > 0 이면 ⚡ 결과 먼저 쇼츠 규칙으로."""
     w = catalog(kind)[key]
     info = "\n\n".join(f"[위키백과 {p['lang']}: {p['title']}] {p['url']}\n{p['text'][:3500]}" for p in pages)
     prompt = load_prompt(
@@ -539,12 +541,20 @@ def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: i
                     "2번 장면부터는 줄거리 순서대로 커지게. 1번(훅) 장면은 영화에서 가장 강렬하고 유명한 장면의 위치. "
                     "focus_x·focus_y 0.5, zoom 1"),
         tone="です・ます調" if lang == "ja" else "해요체(~해요, ~이에요)")
-    data, _ = llm.complete_json(prompt, schema=PLAN_SCHEMA)
+    schema = PLAN_SCHEMA
+    if hook_seconds:
+        from . import hook as H
+        prompt += H.rules(lang, hook_seconds, target_chars)
+        schema = H.extend_schema(PLAN_SCHEMA)
+    data, _ = llm.complete_json(prompt, schema=schema)
+    if hook_seconds:
+        from . import hook as H
+        data = H.finish_script(data)
     return data
 
 
 def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=None, wiki: WikiClient | None = None,
-                 produce_now: bool = True, llm=None) -> dict:
+                 produce_now: bool = True, llm=None, hook: bool | None = None) -> dict:
     """작품 하나로 하이라이트 대본을 만들고(바로 제작 또는 검토 대기) 결과 dict 반환."""
     from PIL import Image
     from .config import get_settings
@@ -571,8 +581,14 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
         work = ctx.run_dir / "classics" / key
         work.mkdir(parents=True, exist_ok=True)
         size = target_size(s.production.style)
-        target = int(s.script.target_chars_ko * 0.9)
-        data = plan(ctx.llm, kind, key, pages, lang, target)
+        hook = s.script.hook_mode if hook is None else hook   # ⚡ 결과 먼저 쇼츠
+        if hook:
+            from . import hook as H
+            target = H.target_chars(s)
+            data = plan(ctx.llm, kind, key, pages, lang, target, n_scenes=7, hook_seconds=s.script.hook_seconds)
+        else:
+            target = int(s.script.target_chars_ko * 0.9)
+            data = plan(ctx.llm, kind, key, pages, lang, target)
         scenes = [sc for sc in data.get("scenes", []) if sc.get("narration")][:8]
         if not scenes:
             raise RuntimeError("AI 가 해설 대본을 만들지 못했습니다")
@@ -642,13 +658,18 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
         script = {"title": data.get("title") or w[0], "hashtags": data.get("hashtags", []), "estimated_seconds": 0,
                   "scenes": [{"idx": i, "narration": sc["narration"], "on_screen_text": sc.get("on_screen_text", ""),
                               "visual_query": "", "visual_subject": "", "seconds": 0, "fixed_visual": vis,
-                              "visual_reason": sc.get("visual_reason", "")}
+                              "visual_reason": sc.get("visual_reason", ""),
+                              **({k: sc.get(k) for k in ("emoji", "highlight", "pointer", "pointer_x", "pointer_y")}
+                                 if hook else {})}
                              for i, (sc, vis) in enumerate(zip(scenes, visuals), 1)],
                   "sources": sources, "risk_notes": f"{'명화' if kind == 'art' else '고전 영화'} 하이라이트 · {w[-1] if kind == 'film' else ''}".strip(" ·"),
                   "title_ko": data.get("title_ko", ""), "summary_ko": data.get("summary_ko", ""),
                   "classic": {"kind": kind, "key": key, "work": w[0], "work_ko": w[1]},
                   # 편집 기준: 장면 사이 전환(매번 다른 종류)+효과음, 끝 화면 1.8초 유지, 최종 음량 -15 LUFS, 편집노트
-                  "edit": {"transitions": True, "xfade": 0.4, "tail": 1.8, "loudness": -15.0, "notes": True}}
+                  "edit": {"transitions": True, "xfade": 0.4, "tail": 0.8 if hook else 1.8, "loudness": -15.0,
+                           "notes": True}}
+        if hook:
+            script["hook"] = True
         topic_key = f"classic-{kind}-{key}"
         script = normalize_script(script, topic_key, s.script.chars_per_second, set(sources))
         from .writing.script_writer import ensure_cta

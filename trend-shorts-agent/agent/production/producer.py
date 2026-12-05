@@ -16,6 +16,7 @@ from ..notify import notify
 from . import composer
 from .bgm import generator, library
 from .bgm.mood import analyze_mood
+from .delivery import summary as tone_summary
 from .fonts import find_font, family_name
 from .subtitles import build_cues, write_ass, write_srt
 from .tts.base import TTSResult, Word, get_provider, to_wav, wav_duration
@@ -61,7 +62,8 @@ def _speed_adjust(results: list[TTSResult], speed: float, tmp_dir: Path) -> list
     return out
 
 
-def synthesize_scenes(ctx, scenes: list[dict], out_dir: Path, tts=None) -> list[TTSResult]:
+def synthesize_scenes(ctx, scenes: list[dict], out_dir: Path, tts=None, tones: list[dict] | None = None) -> list[TTSResult]:
+    """tones: 장면마다 🎙 분위기 말투 {speed, pitch, stability, style} (없으면 기본 말투)."""
     p = ctx.settings.production
     budget = ctx.settings.script.max_seconds
     tts = tts or get_provider(p.tts_provider, p.voice_id, model_id=p.elevenlabs_model, edge_voice=p.edge_voice,
@@ -69,8 +71,14 @@ def synthesize_scenes(ctx, scenes: list[dict], out_dir: Path, tts=None) -> list[
 
     def run(speed: float) -> list[TTSResult]:
         res = []
-        for sc in scenes:
-            r = tts.synthesize(sc["narration"], out_dir / f"tts_{sc['idx']:02d}.wav", speed=speed)
+        for i, sc in enumerate(scenes):
+            tone = tones[i] if tones and i < len(tones) else None
+            try:
+                tts.tone = tone
+            except AttributeError:
+                pass
+            k = tone["speed"] if tone and tts.supports_speed else 1.0
+            r = tts.synthesize(sc["narration"], out_dir / f"tts_{sc['idx']:02d}.wav", speed=round(speed * k, 3))
             ctx.tracker.add(f"tts_chars:{tts.name}", r.chars)
             res.append(r)
         return res
@@ -115,8 +123,8 @@ def recent_bgm_keys(session, days: int) -> set[str]:
     return {r.key for r in session.scalars(select(BgmSeed).where(BgmSeed.used_at >= since))}
 
 
-def make_bgm(ctx, script: dict, duration: float, out_dir: Path) -> tuple[Path | None, dict]:
-    b = ctx.settings.bgm
+def script_mood(ctx, script: dict) -> dict:
+    """대본 분위기 (배경음악·🎙 내레이션 말투에 같이 씀)."""
     try:
         llm = ctx.llm
     except Exception as e:  # API 키 없음 등 → 키워드 휴리스틱으로 대체
@@ -129,6 +137,12 @@ def make_bgm(ctx, script: dict, duration: float, out_dir: Path) -> tuple[Path | 
         from .bgm.mood import clamp
         alt = ("calm" if mood["mood"] in ("sad", "news") else "funny") if ctx.settings.profile == "kids" else allowed[0]
         mood = clamp({**mood, "mood": alt, "reason": f"{ctx.settings.profile} — '{mood['mood']}' 대신 {alt}"})
+    return mood
+
+
+def make_bgm(ctx, script: dict, duration: float, out_dir: Path, mood: dict | None = None) -> tuple[Path | None, dict]:
+    b = ctx.settings.bgm
+    mood = mood or script_mood(ctx, script)
     (out_dir / "mood.json").write_text(json.dumps(mood, ensure_ascii=False, indent=2), encoding="utf-8")
     if mood["mood"] == "sad" and b.sad_disable:
         return None, {"type": "none", "reason": "sad 주제 — 설정에 따라 BGM 없음", "mood": mood}
@@ -273,8 +287,15 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
     script = ensure_cta(copy.deepcopy(script_row.json), s.script)  # 수정본 등에서 빠졌어도 마무리 문장 보장
     scenes = script["scenes"]
     try:
+        # 0) 분위기 → 🎙 내레이션 말투 (배경음악도 같은 분위기)
+        mood = script_mood(ctx, script)
+        tones = None
+        if p.mood_narration:
+            from .delivery import scene_tones
+            tones = scene_tones(mood["mood"], scenes, hook=bool(script.get("hook")))
+            log.info("내레이션 말투: %s (%s)", tones[0]["label"] if tones else "", mood["mood"])
         # 1) TTS
-        results = synthesize_scenes(ctx, scenes, work, tts)
+        results = synthesize_scenes(ctx, scenes, work, tts, tones)
         narration = work / "narration.wav"
         ed = script.get("edit") or {}   # 🎬 고전 영화·명화: 편집 기준 (전환·끝 화면 유지·음량·편집노트)
         starts, durs, words, total = build_narration(results, narration, tail=float(ed.get("tail", TAIL)))
@@ -291,9 +312,17 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             log.info("기사 사진 후보 %d장 (%s)", photo_candidates, p.article_images)
         else:
             log.info("기사 사진 없음: %s", photo_reason)
+        hook = bool(script.get("hook"))   # ⚡ 결과 먼저 쇼츠
         for sc, dur in zip(scenes, durs):
             ov = work / f"title_{sc['idx']:02d}.png"
-            vis = fetcher.fetch(sc, work / f"scene_{sc['idx']:02d}", dur)
+            if hook and sc.get("emoji"):   # 🤔·🤫·💬 장면: 검은 화면 + 큰 이모지 + 한 줄 (강조어 색)
+                from ..hook import emoji_card
+                # 자막이 켜져 있으면 문구는 자막이 보여 주므로 이모지만 (같은 글이 두 번 보이지 않게)
+                text = "" if p.burn_subtitles else (sc.get("on_screen_text") or sc["narration"][:20])
+                vis = emoji_card(sc["emoji"], text, sc.get("highlight", []),
+                                 size, work / f"scene_{sc['idx']:02d}.jpg", p.font_path)
+            else:
+                vis = fetcher.fetch(sc, work / f"scene_{sc['idx']:02d}", dur)
             visuals.append(vis)
             # 타이포그래피 카드는 화면 텍스트를 이미 크게 보여주므로 상단 타이틀 생략
             style_overlay(p.style, script.get("title", ""), sc.get("on_screen_text", ""), size, ov, p.font_path,
@@ -302,7 +331,17 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
                 source_credit(ov, credit, p.font_path, y_ratio=0.657 if p.style == "frame" else 0.205,
                               left=p.style == "frame")
             top = None
-            if sc is scenes[-1] and s.script.cta_style != "none":  # 마지막 장면: 구독·좋아요(또는 인사) 그래픽
+            if hook and sc.get("pointer") in ("arrow", "circle") and vis.get("kind") != "card":
+                from ..hook import draw_pointer
+                if p.style == "frame":   # 액자형: 영상 위에 따로 얹음 (가운데 띠 안 위치)
+                    from .visuals import FRAME_BAND_H, FRAME_BAND_Y
+                    sy = size[1] / 1920
+                    top = work / f"pointer_{sc['idx']:02d}.png"
+                    draw_pointer(top, sc["pointer"], sc.get("pointer_x", .5), sc.get("pointer_y", .5), size,
+                                 (0, int(FRAME_BAND_Y * sy), size[0], int(FRAME_BAND_H * sy)))
+                else:
+                    draw_pointer(ov, sc["pointer"], sc.get("pointer_x", .5), sc.get("pointer_y", .5), size)
+            if sc is scenes[-1] and s.script.cta_style != "none" and not hook:  # 마지막 장면: 구독·좋아요(또는 인사) 그래픽
                 if p.style == "frame":  # 액자형은 영상 위에 따로 얹음 (배경에 그리면 영상에 가려짐)
                     from PIL import Image as _Img
                     top = work / "cta_top.png"
@@ -332,9 +371,14 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         ass = None
         if p.burn_subtitles:
             ass = work / "subtitles.ass"
-            write_ass(cues, ass, family_name(p.font_path), size, style=p.style)
+            marks = None
+            if hook:   # 자막 덩어리가 속한 장면의 강조어
+                import bisect
+                marks = [scenes[max(0, bisect.bisect_right(starts, c.start + 1e-3) - 1)].get("highlight", [])
+                         for c in cues]
+            write_ass(cues, ass, family_name(p.font_path), size, style=p.style, marks=marks)
         # 4) BGM
-        bgm_path, bgm_meta = make_bgm(ctx, script, total, work)
+        bgm_path, bgm_meta = make_bgm(ctx, script, total, work, mood=mood)
         if bgm_path:
             shutil.copy(bgm_path, out_dir / "bgm.wav")
             shutil.copy(work / "bgm_meta.json", out_dir / "bgm_meta.json")
@@ -369,6 +413,7 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             "visuals": visuals,
             "bgm": bgm_meta,
             "mix": mix_info,
+            "narration_tone": tone_summary(tones or []),
             "synthetic_media": True,   # YouTube '변경되거나 합성된 콘텐츠' 공개
             "made_for_kids": s.profile == "kids",   # 어린이용: YouTube '아동용' 표시 (COPPA)
             "category_id": youtube_category(s),

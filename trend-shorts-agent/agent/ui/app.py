@@ -157,6 +157,11 @@ if page == PAGES[0]:
     creview = st.checkbox("렌더 전에 대본·장면 확인하기 (✅ 후보 검토에서 승인 후 제작)", key="cl_review",
                           help="편집 기준의 '렌더 전 승인' 단계. 끄면 바로 영상까지 만듭니다")
     rv = ["--review"] if creview else []
+    if st.checkbox("⚡ 결과 먼저 쇼츠로 (25초 안팎 · 0초에 결과 · 이모지 화면 · 색 자막 · 댓글 질문)", key="cl_hook",
+                   value=settings.script.hook_mode):
+        rv.append("--hook")
+    else:
+        rv.append("--no-hook")
     art = cl1.selectbox("🎨 명화", [""] + list(ARTWORKS), key="cl_art",
                         format_func=lambda k: "🎲 추천 (아직 안 만든 그림)" if not k else clabel("art", k))
     if cl1.button("🎨 명화 하이라이트 만들기", use_container_width=True):
@@ -433,6 +438,10 @@ elif page == PAGES[3]:
             cta = st.selectbox("일반 영상 마무리", list(CTA), index=list(CTA).index(s.script.cta_style)
                                if s.script.cta_style in CTA else 0, format_func=CTA.get)
             cta_text = st.text_input("구독 요청 문장", s.script.cta_text)
+            hook_on = st.checkbox("⚡ 결과 먼저 쇼츠 (모든 영상에 적용)", s.script.hook_mode,
+                                  help="0초에 결과 → 의심🤔 → 증거 → 비밀🤫 → 댓글 질문💬. 짧게, 핵심 단어 색 자막, "
+                                       "이모지 화면, 빨간 화살표·동그라미. 마무리는 구독 요청 대신 댓글 질문")
+            hook_sec = st.slider("⚡ 결과 먼저 쇼츠 길이 (초)", 15, 40, int(s.script.hook_seconds))
             JV = {"ja-JP-NanamiNeural": "나나미 (여성, 밝은 뉴스톤)", "ja-JP-KeitaNeural": "케이타 (남성, 차분한 톤)"}
             jvoice = st.selectbox("🇯🇵 일본 영상 음성 (Edge 무료 음성일 때. ElevenLabs 는 같은 목소리로 일본어를 읽음)", list(JV),
                                   index=list(JV).index(s.japan.edge_voice) if s.japan.edge_voice in JV else 0,
@@ -450,7 +459,8 @@ elif page == PAGES[3]:
                 "collect": {"category_ids": cats, "exclude_keywords": [x.strip() for x in excl.split(",") if x.strip()]},
                 "notify": {"enabled": notify_on},
                 "research": {"provider": rprov},
-                "script": {"cta_style": cta, "cta_text": cta_text.strip() or s.script.cta_text},
+                "script": {"cta_style": cta, "cta_text": cta_text.strip() or s.script.cta_text,
+                           "hook_mode": hook_on, "hook_seconds": hook_sec},
                 "kids": {"cta_style": kcta},
                 "soccer": {"style": sstyle},
                 "japan": {"edge_voice": jvoice},

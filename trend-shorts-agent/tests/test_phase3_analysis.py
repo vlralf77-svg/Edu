@@ -226,3 +226,29 @@ def test_second_run_same_day_gets_new_batch_and_excludes_used_videos(settings, y
         assert not (vids & used)                       # 첫 실행에서 쓴 영상은 제외
         assert [r.date for r in today_runs(ctx.session, day)] == [nb, day]
     assert next_batch(settings) == f"{day}-3"
+
+
+def test_hook_mode_writes_short_comment_script(settings, yt_transport):
+    """⚡ 결과 먼저 쇼츠: 25초 분량, 규칙·확장 스키마로 요청, 구독 문장 대신 댓글 질문."""
+    seen = {}
+
+    class Spy(FakeLLM):
+        def complete_json(self, prompt, schema=None, **kw):
+            if "숏폼 뉴스 브리핑 작가" in prompt:
+                seen["prompt"], seen["schema"] = prompt, schema
+            return super().complete_json(prompt, schema=schema, **kw)
+    settings.script.hook_mode = True
+    from agent import hook as H
+    target = H.target_chars(settings)
+    assert 100 <= target <= 140
+    with RunContext("2026-11-25", settings, llm=Spy(script_lengths=(target,))) as ctx:
+        _collect(ctx, yt_transport)
+        step_cluster(ctx)
+        step_research(ctx)
+        step_write(ctx)
+        rows = ctx.session.query(Script).all()
+    assert "결과 먼저 쇼츠 규칙" in seen["prompt"] and "댓글로 답하고 싶어지는 질문" in seen["prompt"]
+    assert "emoji" in seen["schema"]["properties"]["scenes"]["items"]["properties"]
+    for s in rows:
+        assert s.json["hook"] and "구독" not in s.json["scenes"][-1]["narration"]
+        assert all("emoji" in sc and "highlight" in sc for sc in s.json["scenes"])

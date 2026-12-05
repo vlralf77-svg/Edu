@@ -118,7 +118,9 @@ def _two_lines(text: str) -> str:
     return text[:cut] + "\\N" + text[cut + 1:]
 
 
-def write_ass(cues: list[Cue], path: Path, font_family: str, size: tuple[int, int], style: str = "classic") -> None:
+def write_ass(cues: list[Cue], path: Path, font_family: str, size: tuple[int, int], style: str = "classic",
+              marks: list[list[str]] | None = None) -> None:
+    """marks: 자막 덩어리마다 색칠할 강조어 (⚡ 결과 먼저 쇼츠)."""
     w, h = size
     _, fsize, margin = STYLE_SUB.get(style, STYLE_SUB["classic"])
 
@@ -155,5 +157,8 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    body = "".join(f"Dialogue: 0,{ats(c.start)},{ats(c.end)},Default,,0,0,0,,{fmt(c.text)}\n" for c in cues)
+    from ..hook import ass_highlight
+    marks = marks or [[] for _ in cues]
+    body = "".join(f"Dialogue: 0,{ats(c.start)},{ats(c.end)},Default,,0,0,0,,{ass_highlight(fmt(c.text), m, style)}\n"
+                   for c, m in zip(cues, marks))
     path.write_text(header + body, encoding="utf-8")

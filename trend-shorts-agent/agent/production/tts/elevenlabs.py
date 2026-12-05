@@ -82,7 +82,9 @@ class ElevenLabsTTS(TTSProvider):
             headers={"xi-api-key": self.key},
             params={"output_format": "mp3_44100_128"},
             json={"text": text, "model_id": self.model_id,
-                  "voice_settings": {"stability": 0.5, "similarity_boost": 0.75,
+                  "voice_settings": {"stability": (getattr(self, "tone", None) or {}).get("stability", 0.5),
+                                     "similarity_boost": 0.75,
+                                     "style": (getattr(self, "tone", None) or {}).get("style", 0.0),
                                      "speed": max(0.7, min(1.2, speed))}},
         )
         if r.status_code == 402 or (r.status_code == 401 and "payment" in r.text.lower()):

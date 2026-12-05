@@ -34,7 +34,9 @@ class EdgeTTS(TTSProvider):
     async def _run(self, text: str, speed: float) -> tuple[bytes, list[Word]]:
         import edge_tts
         rate = f"{round((speed - 1) * 100):+d}%"
-        com = edge_tts.Communicate(text, self.voice, rate=rate, boundary="WordBoundary")
+        tone = getattr(self, "tone", None) or {}   # 🎙 분위기 말투: 높낮이
+        pitch = f"{int(tone.get('pitch', 0)):+d}Hz"
+        com = edge_tts.Communicate(text, self.voice, rate=rate, pitch=pitch, boundary="WordBoundary")
         audio, words = bytearray(), []
         async for chunk in com.stream():
             if chunk["type"] == "audio":

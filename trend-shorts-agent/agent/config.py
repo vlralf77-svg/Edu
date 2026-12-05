@@ -87,6 +87,9 @@ class ScriptCfg(BaseModel):
     cta_text: str = "도움이 됐다면 좋아요와 구독 부탁드려요!"
     cta_soft_text: str = "오늘 이야기 재미있었나요? 다음에 또 신기한 이야기로 만나요!"
     language: str = "ko"   # 대본·자막·음성·설명란 언어: ko | ja (🇯🇵 일본 실행이면 ja)
+    # ⚡ 결과 먼저 쇼츠: 0초에 결과 → 의심🤔 → 증거 → 비밀🤫 → 댓글 질문💬, 짧게(hook_seconds), 강조어 색 자막·이모지 화면·빨간 화살표
+    hook_mode: bool = False
+    hook_seconds: int = 25
 
 
 class ProductionCfg(BaseModel):
@@ -108,6 +111,7 @@ class ProductionCfg(BaseModel):
     subtitle_max_chars: int = 14
     font_path: str = ""
     max_tts_speed: float = 1.15
+    mood_narration: bool = True   # 🎙 영상 분위기에 맞춰 내레이션 속도·높낮이·감정 표현을 바꿈 (목소리는 그대로)
 
 
 class BgmCfg(BaseModel):

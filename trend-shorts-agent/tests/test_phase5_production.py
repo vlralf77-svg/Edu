@@ -235,8 +235,9 @@ def test_edge_tts_word_timestamps(monkeypatch, tmp_path):
     seen = {}
 
     class FakeCommunicate:
-        def __init__(self, text, voice, rate="+0%", boundary="SentenceBoundary"):
+        def __init__(self, text, voice, rate="+0%", pitch="+0Hz", boundary="SentenceBoundary"):
             seen.update(voice=voice, rate=rate, boundary=boundary)
+            seen.setdefault("pitches", []).append(pitch)
 
         async def stream(self):
             yield {"type": "WordBoundary", "offset": 1_000_000, "duration": 4_000_000, "text": "안녕하세요"}
@@ -245,6 +246,11 @@ def test_edge_tts_word_timestamps(monkeypatch, tmp_path):
     monkeypatch.setattr(edge_tts, "Communicate", FakeCommunicate)
     tts = get_provider("edge", edge_voice="ko-KR-InJoonNeural")
     res = tts.synthesize("안녕하세요 여러분", tmp_path / "e.wav", speed=1.1)
+    pitches = seen.pop("pitches")
     assert seen == {"voice": "ko-KR-InJoonNeural", "rate": "+10%", "boundary": "WordBoundary"}
+    assert pitches == ["+0Hz"]
+    tts.tone = {"pitch": -4}                                   # 🎙 분위기 말투: 낮게
+    tts.synthesize("안녕하세요 여러분", tmp_path / "e2.wav")
+    assert seen["pitches"] == ["-4Hz"]
     assert [(w.text, w.start, w.end) for w in res.words] == [("안녕하세요", 0.1, 0.5), ("여러분", 0.6, 0.9)]
     assert 1.3 < res.duration < 1.7

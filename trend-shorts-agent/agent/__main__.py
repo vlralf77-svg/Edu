@@ -80,11 +80,12 @@ def from_excel(path: Path = typer.Argument(..., help="엑셀(.xlsx) 또는 CSV �
 def classic(kind: str = typer.Argument("art", help="art(명화) | film(고전 영화)"),
             work: str = typer.Option("", "--work", help="작품 키 (비우면 추천: 아직 안 만든 작품)"),
             lang: str = typer.Option("ja", "--lang", help="ja(일본어) | ko(한국어)"),
-            review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로")):
+            review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로"),
+            hook: bool = typer.Option(None, "--hook/--no-hook", help="⚡ 결과 먼저 쇼츠 (비우면 설정값)")):
     """🎨 명화 · 🎬 고전 영화 하이라이트 (퍼블릭 도메인 작품 + 위키백과 해설)"""
     from .classics import make_classic
     from .pipeline import produce as _p
-    res = make_classic(kind, work, lang, produce_now=not review)
+    res = make_classic(kind, work, lang, produce_now=not review, hook=hook)
     typer.echo(f"{res['work']} → 대본: {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초")
     if res.get("note"):
         typer.echo(f"⚠️ 저작권 참고: {res['note']}")

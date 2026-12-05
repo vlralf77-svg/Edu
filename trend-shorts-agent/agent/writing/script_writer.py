@@ -105,8 +105,8 @@ def cta_instruction(sc) -> str:
 
 
 def ensure_cta(script: dict, sc) -> dict:
-    """AI 가 빼먹었으면 마지막 장면에 행동 유도 문장을 붙인다."""
-    if sc.cta_style == "none" or not script.get("scenes"):
+    """AI 가 빼먹었으면 마지막 장면에 행동 유도 문장을 붙인다 (⚡ 결과 먼저 쇼츠는 댓글 질문으로 끝나므로 붙이지 않음)."""
+    if sc.cta_style == "none" or not script.get("scenes") or script.get("hook"):
         return script
     last = script["scenes"][-1]
     n = last.get("narration", "")
@@ -137,18 +137,28 @@ def research_brief(research: dict) -> str:
 
 def write_for_topic(ctx, topic: Topic) -> dict:
     sc = ctx.settings.script
-    target = sc.target_chars_ko
+    hook = sc.hook_mode
+    from .. import hook as H
+    target = H.target_chars(ctx.settings) if hook else sc.target_chars_ko
     allowed = {s["url"] for s in (topic.research or {}).get("sources", [])}
     feedback = ""
     script: dict = {}
     for attempt in range(sc.max_rewrites + 1):
         prompt = load_prompt(
             "write_script" if ctx.settings.profile == "general" else f"write_script_{ctx.settings.profile}",
-            max_seconds=sc.max_seconds,
-            min_chars=int(target * 0.93), max_chars=int(target * 1.07), cta=cta_instruction(sc), tone=sc.tone, topic=topic.title, angles=" / ".join(topic.angle_ideas or []),
+            max_seconds=sc.hook_seconds if hook else sc.max_seconds,
+            min_chars=int(target * 0.93), max_chars=int(target * 1.07),
+            cta=H.comment_cta(sc.language) if hook else cta_instruction(sc), tone=sc.tone, topic=topic.title,
+            angles=" / ".join(topic.angle_ideas or []),
             research=research_brief(topic.research or {}), feedback=feedback)
         ja = sc.language == "ja"
-        data, _ = ctx.llm.complete_json(prompt, schema=SCRIPT_SCHEMA_JA if ja else SCRIPT_SCHEMA)
+        schema = SCRIPT_SCHEMA_JA if ja else SCRIPT_SCHEMA
+        if hook:
+            prompt += H.rules(sc.language, sc.hook_seconds, target)
+            schema = H.extend_schema(schema)
+        data, _ = ctx.llm.complete_json(prompt, schema=schema)
+        if hook:
+            data = H.finish_script(data)
         script = normalize_script(data, topic.key, sc.chars_per_second, allowed)
         n = script["char_count"]
         if length_ok(n, target):
