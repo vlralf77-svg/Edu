@@ -75,6 +75,122 @@ FILMS = {
                     "バスター・キートン, 1926年", "미국·일본은 퍼블릭 도메인, 유럽 등 일부 국가는 아직 보호 중"),
 }
 
+EU_NOTE = "미국·일본은 퍼블릭 도메인, 유럽 등 일부 국가는 아직 보호 중"
+# 🔄 '다른 영화로 바꾸기' 에서 새로 뽑히는 영화들 (모두 1930년 이전 무성 영화 — 미국 퍼블릭 도메인)
+# (일본어 제목, 한국어 제목, 영어 위키 제목, 일본어 위키 제목, Commons 검색어, 감독·연도, 저작권 참고)
+FILMS.update({
+    "lost_world": ("ロスト・ワールド", "잃어버린 세계", "The Lost World (1925 film)", "ロスト・ワールド (1925年の映画)",
+                   "The Lost World 1925", "ハリー・O・ホイト, 1925年", EU_NOTE),
+    "phantom_opera": ("オペラの怪人", "오페라의 유령", "The Phantom of the Opera (1925 film)", "オペラの怪人 (1925年の映画)",
+                      "The Phantom of the Opera 1925", "ルパート・ジュリアン, 1925年", ""),
+    "metropolis": ("メトロポリス", "메트로폴리스", "Metropolis (1927 film)", "メトロポリス (1927年の映画)",
+                   "Metropolis 1927", "フリッツ・ラング, 1927年", EU_NOTE),
+    "sherlock_jr": ("キートンの探偵学入門", "셜록 주니어", "Sherlock Jr.", "キートンの探偵学入門", "Sherlock Jr 1924",
+                    "バスター・キートン, 1924年", EU_NOTE),
+    "safety_last": ("ロイドの要心無用", "마침내 안전", "Safety Last!", "ロイドの要心無用", "Safety Last 1923",
+                    "フレッド・C・ニューメイヤー, 1923年", EU_NOTE),
+    "haxan": ("魔女", "헥산 (마녀)", "Häxan", "魔女 (1922年の映画)", "Häxan 1922", "ベンヤミン・クリステンセン, 1922年", EU_NOTE),
+    "jekyll": ("狂へる悪魔", "지킬 박사와 하이드 씨", "Dr. Jekyll and Mr. Hyde (1920 Paramount film)", "狂へる悪魔",
+               "Dr. Jekyll and Mr. Hyde 1920", "ジョン・S・ロバートソン, 1920年", EU_NOTE),
+    "hunchback": ("ノートルダムのせむし男", "노트르담의 꼽추", "The Hunchback of Notre Dame (1923 film)",
+                  "ノートルダムのせむし男 (1923年の映画)", "The Hunchback of Notre Dame 1923", "ウォーレス・ワースリー, 1923年", ""),
+    "nanook": ("極北のナヌーク", "북극의 나누크", "Nanook of the North", "極北のナヌーク", "Nanook of the North 1922",
+               "ロバート・フラハティ, 1922年", ""),
+    "intolerance": ("イントレランス", "인톨러런스", "Intolerance (film)", "イントレランス", "Intolerance 1916",
+                    "D・W・グリフィス, 1916年", ""),
+    "immigrant": ("チャップリンの移民", "이민자", "The Immigrant (1917 film)", "チャップリンの移民", "The Immigrant 1917 Chaplin",
+                  "チャールズ・チャップリン, 1917年", EU_NOTE),
+    "one_week": ("キートンの文化生活一週間", "일주일", "One Week (1920 film)", "キートンの文化生活一週間", "One Week 1920 Keaton",
+                 "バスター・キートン, 1920年", EU_NOTE),
+    "steamboat_bill": ("キートンの蒸気船", "스팀보트 빌 주니어", "Steamboat Bill, Jr.", "キートンの蒸気船",
+                       "Steamboat Bill Jr 1928", "バスター・キートン, 1928年", EU_NOTE),
+    "navigator": ("キートンの海底王", "항해자", "The Navigator (1924 film)", "キートンの海底王", "The Navigator 1924 Keaton",
+                  "バスター・キートン, 1924年", EU_NOTE),
+    "joan_arc": ("裁かるゝジャンヌ", "잔 다르크의 수난", "The Passion of Joan of Arc", "裁かるゝジャンヌ",
+                 "The Passion of Joan of Arc 1928", "カール・テオドア・ドライヤー, 1928年", EU_NOTE),
+    "fantasmagorie": ("ファンタスマゴリー", "판타스마고리", "Fantasmagorie (1908 film)", "ファンタスマゴリー",
+                      "Fantasmagorie 1908", "エミール・コール, 1908年", ""),
+    "manoir_diable": ("悪魔の館", "악마의 성", "The House of the Devil (film)", "悪魔の館 (1896年の映画)",
+                      "Le Manoir du diable 1896", "ジョルジュ・メリエス, 1896年", ""),
+    "factory_exit": ("工場の出口", "공장을 나서는 노동자들", "Workers Leaving the Lumière Factory", "工場の出口",
+                     "Workers Leaving the Lumière Factory", "リュミエール兄弟, 1895年", ""),
+    "lusitania": ("ルシタニア号の沈没", "루시타니아호의 침몰", "The Sinking of the Lusitania", "ルシタニア号の沈没",
+                  "The Sinking of the Lusitania 1918", "ウィンザー・マッケイ, 1918年", ""),
+    "little_nemo": ("リトル・ニモ", "리틀 네모", "Little Nemo (1911 film)", "リトル・ニモ (1911年の映画)",
+                    "Little Nemo 1911", "ウィンザー・マッケイ, 1911年", ""),
+    "frankenstein": ("フランケンシュタイン", "프랑켄슈타인", "Frankenstein (1910 film)", "フランケンシュタイン (1910年の映画)",
+                     "Frankenstein 1910", "J・サール・ドーリー, 1910年", ""),
+    "alice_1903": ("不思議の国のアリス", "이상한 나라의 앨리스", "Alice in Wonderland (1903 film)",
+                   "不思議の国のアリス (1903年の映画)", "Alice in Wonderland 1903", "セシル・ヘプワース, 1903年", ""),
+    "golem": ("巨人ゴーレム", "골렘", "The Golem: How He Came into the World", "巨人ゴーレム",
+              "The Golem How He Came into the World 1920", "パウル・ヴェゲナー, 1920年", ""),
+    "thief_bagdad": ("バグダッドの盗賊", "바그다드의 도둑", "The Thief of Bagdad (1924 film)", "バグダッドの盗賊 (1924年の映画)",
+                     "The Thief of Bagdad 1924", "ラオール・ウォルシュ, 1924年", EU_NOTE),
+    "zorro": ("奇傑ゾロ", "쾌걸 조로", "The Mark of Zorro (1920 film)", "奇傑ゾロ", "The Mark of Zorro 1920",
+              "フレッド・ニブロ, 1920年", ""),
+    "faust": ("ファウスト", "파우스트", "Faust (1926 film)", "ファウスト (1926年の映画)", "Faust 1926 Murnau",
+              "F・W・ムルナウ, 1926年", ""),
+    "sunrise": ("サンライズ", "선라이즈", "Sunrise: A Song of Two Humans", "サンライズ (1927年の映画)",
+                "Sunrise A Song of Two Humans 1927", "F・W・ムルナウ, 1927年", ""),
+    "impossible_voyage": ("不可能な世界旅行", "불가능한 여행", "The Impossible Voyage", "不可能な世界旅行",
+                          "Le Voyage à travers l'impossible 1904", "ジョルジュ・メリエス, 1904年", ""),
+    "strike": ("ストライキ", "파업", "Strike (1925 film)", "ストライキ (映画)", "Strike 1925 Eisenstein",
+               "セルゲイ・エイゼンシュテイン, 1925年", ""),
+    "wings": ("つばさ", "날개", "Wings (1927 film)", "つばさ (1927年の映画)", "Wings 1927", "ウィリアム・A・ウェルマン, 1927年",
+              EU_NOTE),
+    "kobutori": ("瘤取り", "혹부리 영감", "Kobutori (1929 film)", "こぶとり爺さん", "Kobutori 1929",
+                 "山本早苗, 1929年", ""),
+})
+FILM_LIST_SIZE = 12
+DEFAULT_FILM_LIST = list(FILMS)[:FILM_LIST_SIZE]
+
+
+def _film_list_path(settings) -> Path:
+    return Path(settings.data_dir) / "classics" / "film_list.json"
+
+
+def made_works(settings, kind: str = "film") -> set[str]:
+    """이미 대본을 만든 작품 키."""
+    from .models import Topic, session_scope
+    try:
+        with session_scope(settings.db_url) as ses:
+            return {t.key.removeprefix(f"classic-{kind}-")
+                    for t in ses.query(Topic).filter(Topic.key.like(f"classic-{kind}-%"))}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def film_list(settings) -> list[str]:
+    """지금 화면에 보이는 고전 영화 목록 (🔄 바꾸기 전까지 그대로)."""
+    import json
+    p = _film_list_path(settings)
+    try:
+        keys = [k for k in json.loads(p.read_text(encoding="utf-8")) if k in FILMS]
+        if keys:
+            return keys
+    except Exception:  # noqa: BLE001
+        pass
+    return list(DEFAULT_FILM_LIST)
+
+
+def shuffle_film_list(settings, n: int = FILM_LIST_SIZE, rng=None) -> list[str]:
+    """🔄 고전 영화 목록을 다른 영화로 바꾸기: 지금 목록·이미 만든 영화를 빼고 새로 뽑는다.
+    새 영화가 모자라면 이미 만든 것 → 지금 목록 순서로 채운다."""
+    import json
+    rng = rng or random.Random()
+    now, made = set(film_list(settings)), made_works(settings, "film")
+    fresh = [k for k in FILMS if k not in now and k not in made]
+    old_made = [k for k in FILMS if k not in now and k in made]
+    rest = [k for k in FILMS if k in now]
+    picked = []
+    for group in (fresh, old_made, rest):
+        rng.shuffle(group)
+        picked += group[: n - len(picked)]
+    p = _film_list_path(settings)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(picked, ensure_ascii=False), encoding="utf-8")
+    return picked
+
 PLAN_SCHEMA = {
     "type": "object",
     "properties": {
@@ -443,9 +559,10 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
     wiki = wiki or WikiClient()
     with RunContext(name, base, llm=llm) as ctx:
         s = ctx.settings
-        if not key:  # 추천: 아직 안 만든 작품 중 하나
+        if not key:  # 추천: 아직 안 만든 작품 중 하나 (영화는 지금 보이는 목록 안에서)
             done = {t.key for t in ctx.session.query(Topic).filter(Topic.key.like(f"classic-{kind}-%"))}
-            left = [k for k in cat if f"classic-{kind}-{k}" not in done] or list(cat)
+            pool = film_list(base) if kind == "film" else list(cat)
+            left = [k for k in pool if f"classic-{kind}-{k}" not in done] or pool
             key = random.choice(left)
         if key not in cat:
             raise KeyError(f"목록에 없는 작품: {key}")

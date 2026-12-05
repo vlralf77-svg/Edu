@@ -246,3 +246,33 @@ def test_film_title_match_rejects_unrelated_videos():
     assert title_matches("File:L'Arrivee d'un train en gare de La Ciotat.webm", film_names(FILMS["train_arrival"]))
     assert title_matches("File:The Gold Rush (1925).webm", film_names(FILMS["gold_rush"]))
     assert not title_matches("File:Gold mining in Alaska.webm", film_names(FILMS["gold_rush"]))
+
+
+def test_film_list_shuffle_gives_other_films(settings):
+    import random as _r
+    from agent.classics import DEFAULT_FILM_LIST, FILMS, film_list, shuffle_film_list
+    assert len(FILMS) >= 40 and len(set(FILMS)) == len(FILMS)
+    assert all(len(w) == 7 and w[2] and w[4] for w in FILMS.values())
+    first = film_list(settings)
+    assert first == DEFAULT_FILM_LIST
+    new = shuffle_film_list(settings, rng=_r.Random(1))
+    assert len(new) == 12 and not set(new) & set(first)           # 완전히 다른 영화로
+    assert film_list(settings) == new                               # 다시 열어도 바뀐 목록 유지
+    again = shuffle_film_list(settings, rng=_r.Random(2))
+    assert not set(again) & set(new)
+
+
+def test_recommend_picks_from_current_film_list(settings, monkeypatch):
+    from agent import classics
+    seen = {}
+
+    def fake_choice(seq):
+        seen["pool"] = list(seq)
+        raise SystemExit
+    classics.shuffle_film_list(settings)
+    monkeypatch.setattr(classics.random, "choice", fake_choice)
+    import pytest as _pt
+    with _pt.raises(SystemExit):
+        classics.make_classic("film", "", "ja", settings=settings, wiki=object())
+    assert set(seen["pool"]) <= set(classics.film_list(settings))
+

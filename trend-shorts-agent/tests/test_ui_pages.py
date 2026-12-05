@@ -31,3 +31,13 @@ def test_settings_save_button_with_default_sources(at):
     at.sidebar.radio[0].set_value("⚙️ 설정").run()
     assert not at.exception
     assert "설정 저장" in [b.label for b in at.button]
+
+
+def test_film_list_shuffle_button(at):
+    btn = [b for b in at.button if "다른 영화로" in b.label]
+    assert btn
+    before = [sb for sb in at.selectbox if sb.key == "cl_film"][0].options
+    btn[0].click().run()
+    assert not at.exception
+    after = [sb for sb in at.selectbox if sb.key == "cl_film"][0].options
+    assert before != after and len(after) == 13

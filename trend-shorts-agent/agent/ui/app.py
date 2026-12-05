@@ -161,9 +161,16 @@ if page == PAGES[0]:
                         format_func=lambda k: "🎲 추천 (아직 안 만든 그림)" if not k else clabel("art", k))
     if cl1.button("🎨 명화 하이라이트 만들기", use_container_width=True):
         start_job("classic", ["classic", "art", "--lang", clang, *rv, *(["--work", art] if art else [])])
-    film = cl2.selectbox("🎬 고전 영화", [""] + list(FILMS), key="cl_film",
-                         format_func=lambda k: "🎲 추천 (아직 안 만든 영화)" if not k else
-                         clabel("film", k) + (" ⚠️" if FILMS[k][-1] else ""))
+    from agent.classics import film_list, made_works, shuffle_film_list
+    if cl2.button("🔄 다른 영화로 목록 바꾸기", use_container_width=True,
+                  help="지금 목록과 이미 만든 영화를 빼고 새 영화 12편으로 바꿉니다"):
+        shuffle_film_list(settings)
+        st.session_state.pop("cl_film", None)
+        st.rerun()
+    fl, fmade = film_list(settings), made_works(settings, "film")
+    film = cl2.selectbox(f"🎬 고전 영화 (목록 {len(fl)}편 · 전체 {len(FILMS)}편)", [""] + fl, key="cl_film",
+                         format_func=lambda k: "🎲 추천 (이 목록에서 아직 안 만든 영화)" if not k else
+                         clabel("film", k) + (" ⚠️" if FILMS[k][-1] else "") + (" ✅ 만듦" if k in fmade else ""))
     if film and FILMS[film][-1]:
         cl2.caption(f"⚠️ {FILMS[film][-1]} — 해당 지역 시청자에게 저작권 신고가 들어올 수 있어요")
     if cl2.button("🎬 고전 영화 하이라이트 만들기", use_container_width=True):

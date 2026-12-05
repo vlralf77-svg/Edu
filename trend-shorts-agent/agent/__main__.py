@@ -95,6 +95,19 @@ def classic(kind: str = typer.Argument("art", help="art(명화) | film(고전 �
         typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요." + (f" (⚠️ {', '.join(res['flags'])})" if res["flags"] else ""))
 
 
+@app.command("classic-films")
+def classic_films(new: bool = typer.Option(False, "--new", help="🔄 다른 영화로 목록 바꾸기")):
+    """🎬 지금 고전 영화 목록 보기 (--new: 다른 영화로 바꾸기)"""
+    from .classics import FILMS, film_list, label, made_works, shuffle_film_list
+    from .config import get_settings
+    s = get_settings()
+    keys = shuffle_film_list(s) if new else film_list(s)
+    made = made_works(s, "film")
+    for k in keys:
+        typer.echo(f"{k:20s} {label('film', k)}{' ✅ 만듦' if k in made else ''}")
+    typer.echo(f"(목록 {len(keys)}편 · 전체 {len(FILMS)}편)")
+
+
 @app.command("excel-template")
 def excel_template(path: Path = typer.Argument(Path("data/엑셀양식_숏폼.xlsx"))):
     """📊 엑셀 양식 파일 만들기"""
