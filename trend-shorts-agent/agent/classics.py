@@ -1,0 +1,388 @@
+"""🎨 명화 · 🎬 고전 영화 하이라이트 (일본어/한국어 해설).
+
+- 명화: 위키백과 문서의 대표 그림(Wikimedia Commons, 퍼블릭 도메인)을 받아
+        장면마다 AI 가 고른 부분을 확대해 보여주며 숨은 이야기를 해설한다.
+- 고전 영화: Wikimedia Commons 에 올라온 퍼블릭 도메인 영화 파일에서 구간을 잘라 하이라이트로 편집한다.
+        원래 소리는 빼고, 해설 음성 + 직접 생성한 배경음악을 넣는다.
+- 해설 사실은 위키백과(일본어·영어) 문서에서만 가져오고, 설명란에 출처로 표기한다.
+
+저작권: 목록의 작품은 작가·감독이 오래전에 세상을 떠났거나(사후 70년 경과) 공개 연도가 아주 오래된 작품만 넣었다.
+그래도 Commons 의 라이선스 표기를 다시 확인해 퍼블릭 도메인·자유 라이선스가 아니면 쓰지 않는다.
+"""
+from __future__ import annotations
+
+import logging
+import random
+import re
+from pathlib import Path
+from urllib.parse import quote
+
+from .config import load_prompt
+
+log = logging.getLogger(__name__)
+
+# key: 일본어 제목, 한국어 제목, 영어 위키백과 문서, 일본어 위키백과 문서, 작가·연도
+ARTWORKS = {
+    "mona_lisa": ("モナ・リザ", "모나리자", "Mona Lisa", "モナ・リザ", "レオナルド・ダ・ヴィンチ, 1503年頃"),
+    "starry_night": ("星月夜", "별이 빛나는 밤", "The Starry Night", "星月夜 (ゴッホ)", "フィンセント・ファン・ゴッホ, 1889年"),
+    "great_wave": ("神奈川沖浪裏", "가나가와 해변의 높은 파도", "The Great Wave off Kanagawa", "神奈川沖浪裏",
+                   "葛飾北斎, 1831年頃"),
+    "red_fuji": ("凱風快晴（赤富士）", "붉은 후지산", "Fine Wind, Clear Morning", "凱風快晴", "葛飾北斎, 1831年頃"),
+    "pearl": ("真珠の耳飾りの少女", "진주 귀걸이를 한 소녀", "Girl with a Pearl Earring", "真珠の耳飾りの少女",
+              "ヨハネス・フェルメール, 1665年頃"),
+    "scream": ("叫び", "절규", "The Scream", "叫び (エドヴァルド・ムンク)", "エドヴァルド・ムンク, 1893年"),
+    "venus": ("ヴィーナスの誕生", "비너스의 탄생", "The Birth of Venus", "ヴィーナスの誕生 (ボッティチェッリ)",
+              "サンドロ・ボッティチェッリ, 1485年頃"),
+    "night_watch": ("夜警", "야경", "The Night Watch", "夜警 (絵画)", "レンブラント, 1642年"),
+    "las_meninas": ("ラス・メニーナス", "시녀들", "Las Meninas", "ラス・メニーナス", "ディエゴ・ベラスケス, 1656年"),
+    "kiss": ("接吻", "키스", "The Kiss (Klimt)", "接吻 (クリムト)", "グスタフ・クリムト, 1908年"),
+    "liberty": ("民衆を導く自由の女神", "민중을 이끄는 자유의 여신", "Liberty Leading the People", "民衆を導く自由の女神",
+                "ウジェーヌ・ドラクロワ, 1830年"),
+    "last_supper": ("最後の晩餐", "최후의 만찬", "The Last Supper (Leonardo)", "最後の晩餐 (レオナルド)",
+                    "レオナルド・ダ・ヴィンチ, 1498年頃"),
+    "grande_jatte": ("グランド・ジャット島の日曜日の午後", "그랑드 자트섬의 일요일 오후",
+                     "A Sunday Afternoon on the Island of La Grande Jatte", "グランド・ジャット島の日曜日の午後",
+                     "ジョルジュ・スーラ, 1886年"),
+    "mikaeri": ("見返り美人図", "뒤돌아보는 미인", "Beauty Looking Back", "見返り美人図", "菱川師宣, 17世紀"),
+    "fujin_raijin": ("風神雷神図屏風", "풍신뇌신도", "Wind God and Thunder God Screens", "風神雷神図", "俵屋宗達, 17世紀"),
+    "sunflowers": ("ひまわり", "해바라기", "Sunflowers (Van Gogh series)", "ひまわり (絵画)", "フィンセント・ファン・ゴッホ, 1888年"),
+}
+
+# key: 일본어 제목, 한국어 제목, 영어 위키백과 문서, 일본어 위키백과 문서, Commons 검색어, 감독·연도, 지역 주의
+FILMS = {
+    "trip_moon": ("月世界旅行", "달 세계 여행", "A Trip to the Moon", "月世界旅行 (映画)", "Le Voyage dans la Lune",
+                  "ジョルジュ・メリエス, 1902年", ""),
+    "train_arrival": ("ラ・シオタ駅への列車の到着", "열차의 도착", "L'Arrivée d'un train en gare de La Ciotat",
+                      "ラ・シオタ駅への列車の到着", "L'Arrivée d'un train en gare de La Ciotat", "リュミエール兄弟, 1896年", ""),
+    "train_robbery": ("大列車強盗", "대열차 강도", "The Great Train Robbery (1903 film)", "大列車強盗",
+                      "The Great Train Robbery 1903", "エドウィン・S・ポーター, 1903年", ""),
+    "gertie": ("恐竜ガーティ", "공룡 거티", "Gertie the Dinosaur", "恐竜ガーティ", "Gertie the Dinosaur",
+               "ウィンザー・マッケイ, 1914年", ""),
+    "namakura": ("なまくら刀", "무딘 칼", "Namakura Gatana", "なまくら刀", "Namakura Gatana", "幸内純一, 1917年", ""),
+    "caligari": ("カリガリ博士", "칼리가리 박사의 밀실", "The Cabinet of Dr. Caligari", "カリガリ博士",
+                 "Das Cabinet des Dr. Caligari", "ローベルト・ヴィーネ, 1920年", ""),
+    "nosferatu": ("吸血鬼ノスフェラトゥ", "노스페라투", "Nosferatu", "吸血鬼ノスフェラトゥ", "Nosferatu 1922",
+                  "F・W・ムルナウ, 1922年", ""),
+    "potemkin": ("戦艦ポチョムキン", "전함 포템킨", "Battleship Potemkin", "戦艦ポチョムキン", "Battleship Potemkin 1925",
+                 "セルゲイ・エイゼンシュテイン, 1925年", ""),
+    "movie_camera": ("カメラを持った男", "카메라를 든 사나이", "Man with a Movie Camera", "これがロシヤだ",
+                     "Man with a Movie Camera", "ジガ・ヴェルトフ, 1929年", ""),
+    "the_kid": ("キッド", "키드", "The Kid (1921 film)", "キッド (1921年の映画)", "The Kid 1921 Chaplin",
+                "チャールズ・チャップリン, 1921年", "미국·일본은 퍼블릭 도메인, 유럽 등 일부 국가는 아직 보호 중"),
+    "gold_rush": ("黄金狂時代", "황금광 시대", "The Gold Rush", "黄金狂時代", "The Gold Rush 1925 Chaplin",
+                  "チャールズ・チャップリン, 1925年", "미국·일본은 퍼블릭 도메인, 유럽 등 일부 국가는 아직 보호 중"),
+    "the_general": ("キートン将軍", "제너럴", "The General (1926 film)", "キートン将軍", "The General 1926 Keaton",
+                    "バスター・キートン, 1926年", "미국·일본은 퍼블릭 도메인, 유럽 등 일부 국가는 아직 보호 중"),
+}
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"}, "title_ko": {"type": "string"}, "summary_ko": {"type": "string"},
+        "hashtags": {"type": "array", "items": {"type": "string"}},
+        "scenes": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"idx": {"type": "integer"}, "narration": {"type": "string"},
+                           "on_screen_text": {"type": "string"}, "focus_x": {"type": "number"},
+                           "focus_y": {"type": "number"}, "zoom": {"type": "number"}, "position": {"type": "number"}},
+            "required": ["idx", "narration", "on_screen_text", "focus_x", "focus_y", "zoom", "position"],
+            "additionalProperties": False}},
+    },
+    "required": ["title", "title_ko", "summary_ko", "hashtags", "scenes"], "additionalProperties": False,
+}
+
+
+def catalog(kind: str) -> dict:
+    return ARTWORKS if kind == "art" else FILMS
+
+
+def label(kind: str, key: str, lang: str = "ko") -> str:
+    w = catalog(kind)[key]
+    return f"{w[1]} ({w[0]})" if lang == "ko" else w[0]
+
+
+# ---------------------------------------------------------------- 위키백과 · Commons
+class WikiClient:
+    COMMONS = "https://commons.wikimedia.org/w/api.php"
+
+    def __init__(self, http=None):
+        from .production.visuals import _Client
+        self.c = _Client(http)
+        self.http = self.c.http
+
+    def page(self, lang: str, title: str) -> dict | None:
+        """문서 본문(일반 텍스트)·주소. 제목이 없으면 검색 첫 결과."""
+        api = f"https://{lang}.wikipedia.org/w/api.php"
+        for attempt in range(2):
+            r = self.http.get(api, params={"action": "query", "format": "json", "titles": title, "redirects": 1,
+                                           "prop": "extracts|info|pageimages", "explaintext": 1, "inprop": "url",
+                                           "piprop": "name"})
+            r.raise_for_status()
+            for p in r.json().get("query", {}).get("pages", {}).values():
+                if "missing" not in p and p.get("extract"):
+                    return {"lang": lang, "title": p["title"], "url": p.get("fullurl") or
+                            f"https://{lang}.wikipedia.org/wiki/{quote(p['title'])}",
+                            "text": p["extract"][:7000], "image": p.get("pageimage", "")}
+            if attempt == 0:  # 제목이 다르면 검색
+                s = self.http.get(api, params={"action": "query", "format": "json", "list": "search",
+                                               "srsearch": title, "srlimit": 1})
+                s.raise_for_status()
+                hits = s.json().get("query", {}).get("search", [])
+                if not hits:
+                    return None
+                title = hits[0]["title"]
+        return None
+
+    def commons_image(self, filename: str, width: int = 2560) -> dict | None:
+        from .production.visuals import _strip_html, commons_license_ok
+        r = self.http.get(self.COMMONS, params={"action": "query", "format": "json", "titles": f"File:{filename}",
+                                                "prop": "imageinfo", "iiprop": "url|extmetadata|size|mime",
+                                                "iiurlwidth": width})
+        r.raise_for_status()
+        for p in r.json().get("query", {}).get("pages", {}).values():
+            if "missing" in p or not p.get("imageinfo"):
+                return None      # 위키백과에만 있는 비자유 이미지
+            info = p["imageinfo"][0]
+            meta = info.get("extmetadata", {})
+            lic = meta.get("LicenseShortName", {}).get("value", "")
+            if not commons_license_ok(lic):
+                log.warning("라이선스 확인 실패로 사용 안 함: %s (%s)", filename, lic)
+                return None
+            return {"url": info.get("thumburl") or info.get("url"), "page": info.get("descriptionurl", ""),
+                    "author": _strip_html(meta.get("Artist", {}).get("value", "")) or "unknown", "license": lic,
+                    "source": "wikimedia_commons", "title": p.get("title", "")}
+        return None
+
+    def commons_videos(self, query: str) -> list[dict]:
+        """퍼블릭 도메인·자유 라이선스 영상 파일 (긴 것 = 전편 우선)."""
+        from .production.visuals import _strip_html, commons_license_ok
+        r = self.http.get(self.COMMONS, params={
+            "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
+            "gsrsearch": f"{query} filetype:video", "gsrlimit": 15, "prop": "videoinfo",
+            "viprop": "url|size|mime|extmetadata|derivatives"})
+        r.raise_for_status()
+        out = []
+        for p in r.json().get("query", {}).get("pages", {}).values():
+            info = (p.get("videoinfo") or [{}])[0]
+            meta = info.get("extmetadata", {})
+            lic = meta.get("LicenseShortName", {}).get("value", "")
+            if not info.get("url") or not commons_license_ok(lic):
+                continue
+            if re.search(r"trailer|予告|teaser|excerpt|clip", p.get("title", ""), re.I):
+                continue
+            derivs = [d for d in info.get("derivatives", []) if "video/" in d.get("type", "")
+                      and 300 <= int(d.get("height") or 0) <= 480]
+            derivs.sort(key=lambda d: int(d.get("height") or 0))
+            out.append({"url": derivs[0]["src"] if derivs else info["url"], "page": info.get("descriptionurl", ""),
+                        "author": _strip_html(meta.get("Artist", {}).get("value", "")) or "unknown",
+                        "license": lic, "source": "wikimedia_commons", "title": p.get("title", ""),
+                        "duration": float(info.get("duration") or 0), "size": int(info.get("size") or 0)})
+        out.sort(key=lambda v: -v["duration"])
+        return out
+
+    def download(self, url: str, out: Path, max_mb: float) -> Path:
+        return self.c.download(url, out, max_mb)
+
+
+def gather_sources(wiki: WikiClient, en_title: str, ja_title: str) -> list[dict]:
+    pages = []
+    for lang, title in (("ja", ja_title), ("en", en_title)):
+        if not title:
+            continue
+        try:
+            p = wiki.page(lang, title)
+        except Exception as e:  # noqa: BLE001
+            log.warning("위키백과(%s) 읽기 실패 %s: %s", lang, title, e)
+            p = None
+        if p:
+            pages.append(p)
+    if not pages:
+        raise RuntimeError("위키백과 문서를 읽지 못했습니다 (인터넷 연결을 확인하세요)")
+    return pages
+
+
+# ---------------------------------------------------------------- 화면 준비
+def target_size(style: str) -> tuple[int, int]:
+    return (1920, 1080) if style == "frame" else (1080, 1920)
+
+
+def crop_focus(img, x: float, y: float, zoom: float, size: tuple[int, int]):
+    """그림에서 (x, y) 를 중심으로 zoom 배 확대한 부분 (화면 비율 유지). zoom≈1 이면 그림 전체(빈 곳은 흐린 배경)."""
+    from PIL import Image
+    from .production.visuals import fit_with_blur
+    img = img.convert("RGB")
+    if zoom <= 1.05:
+        return fit_with_blur(img, size)
+    W, H = img.size
+    aspect = size[0] / size[1]
+    bw, bh = (W, W / aspect) if W / H < aspect else (H * aspect, H)   # 그림 안에 들어가는 가장 큰 상자
+    bw, bh = bw / zoom, bh / zoom
+    cx = min(max(x * W, bw / 2), W - bw / 2)
+    cy = min(max(y * H, bh / 2), H - bh / 2)
+    box = (int(cx - bw / 2), int(cy - bh / 2), int(cx + bw / 2), int(cy + bh / 2))
+    return img.crop(box).resize(size, Image.LANCZOS)
+
+
+def keyframe_times(film: Path) -> list[float]:
+    """키프레임(대부분 장면이 바뀌는 곳) 시각 목록 — 키프레임만 읽어서 빠름."""
+    from .tools import run_text, tool
+    proc = run_text([tool("ffmpeg"), "-hide_banner", "-skip_frame", "nokey", "-i", str(film), "-vf", "showinfo",
+                     "-an", "-f", "null", "-"])
+    return sorted({round(float(t), 2) for t in re.findall(r"pts_time:([\d.]+)", proc.stderr or "")})
+
+
+def pick_starts(positions: list[float], lengths: list[float], duration: float, cuts: list[float]) -> list[float]:
+    """AI 가 고른 위치(0~1)에 가장 가까운 장면 전환점에서 시작, 서로 겹치지 않게."""
+    lo, out, used = duration * 0.03, [], []
+    for p, L in zip(positions, lengths):
+        hi = max(lo, duration - L - duration * 0.02)
+        want = min(max(p * duration, lo), hi)
+        cands = [c for c in cuts if lo <= c <= hi and abs(c - want) <= max(duration * 0.08, 5)] or [want]
+        free = [c for c in sorted(cands, key=lambda c: abs(c - want))
+                if all(c >= e or c + L <= s for s, e in used)]
+        if free:
+            start = free[0]
+        else:  # 원하는 곳이 이미 쓰였으면 앞 구간이 끝난 바로 뒤 (가까운 장면 전환점)
+            after = max(e for s, e in used if not (want >= e or want + L <= s))
+            nxt = [c for c in cuts if after <= c <= hi and c - after <= max(duration * 0.08, 5)]
+            start = min(nxt[0] if nxt else after, hi)
+        start = round(start, 2)
+        if duration < sum(lengths):  # 아주 짧은 영화: 겹쳐도 됨
+            start = round(min(max(want, 0), max(duration - L, 0)), 2)
+        used.append((start, start + L))
+        out.append(start)
+    return out
+
+
+def cut_clip(film: Path, start: float, length: float, out: Path, size: tuple[int, int]) -> Path:
+    """구간 자르기 + 화면 비율에 맞게 (남는 곳은 흐린 배경), 원래 소리 제거."""
+    from .production.composer import run_ffmpeg
+    w, h = size[0] * 2 // 3 // 2 * 2, size[1] * 2 // 3 // 2 * 2   # 1280x720 / 720x1280 로 가볍게
+    fc = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20[bg];"
+          f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,"
+          f"format=yuv420p[v]")
+    run_ffmpeg(["-ss", f"{start:.2f}", "-i", str(film), "-t", f"{length:.2f}", "-filter_complex", fc, "-map", "[v]",
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(out)])
+    return out
+
+
+# ---------------------------------------------------------------- 대본
+def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: int, n_scenes: int = 6) -> dict:
+    w = catalog(kind)[key]
+    info = "\n\n".join(f"[위키백과 {p['lang']}: {p['title']}] {p['url']}\n{p['text'][:3500]}" for p in pages)
+    prompt = load_prompt(
+        "classic_highlight", kind="명화(그림)" if kind == "art" else "고전 영화(무성영화 포함)",
+        work=f"{w[0]} / {w[1]} / {w[2]} — {w[-2] if kind == 'film' else w[4]}",
+        language="일본어" if lang == "ja" else "한국어", chars=target_chars, min_chars=int(target_chars * 0.85),
+        max_chars=int(target_chars * 1.08), scenes=n_scenes, info=info,
+        focus_rule=("각 장면의 focus_x·focus_y(0~1, 그림 왼쪽 위가 0,0)·zoom(1~3) 으로 그 장면에서 이야기하는 그림 속 부분을 "
+                    "가리킨다. 1번 장면은 그림 전체(zoom 1), 나머지는 해설하는 인물·사물 쪽으로 확대(zoom 1.6~2.6). "
+                    "position 은 0") if kind == "art" else
+                   ("각 장면의 position(0~1)은 그 장면에서 이야기하는 대목이 영화 전체 길이 중 어디쯤인지 (처음 0, 끝 1). "
+                    "줄거리 순서대로 커지게. 유명한 장면(예: 로켓이 달의 눈에 박히는 장면)을 꼭 넣는다. focus_x·focus_y 0.5, zoom 1"))
+    data, _ = llm.complete_json(prompt, schema=PLAN_SCHEMA)
+    return data
+
+
+def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=None, wiki: WikiClient | None = None,
+                 produce_now: bool = True, llm=None) -> dict:
+    """작품 하나로 하이라이트 대본을 만들고(바로 제작 또는 검토 대기) 결과 dict 반환."""
+    from PIL import Image
+    from .config import get_settings
+    from .context import RunContext
+    from .models import Script, Topic
+    from .pipeline import next_batch
+    from .writing.script_writer import normalize_script, source_details
+    base = settings or get_settings()
+    cat = catalog(kind)
+    profile = "japan" if lang == "ja" else "general"
+    name = next_batch(base, profile=profile, suffix="art" if kind == "art" else "film")
+    wiki = wiki or WikiClient()
+    with RunContext(name, base, llm=llm) as ctx:
+        s = ctx.settings
+        if not key:  # 추천: 아직 안 만든 작품 중 하나
+            done = {t.key for t in ctx.session.query(Topic).filter(Topic.key.like(f"classic-{kind}-%"))}
+            left = [k for k in cat if f"classic-{kind}-{k}" not in done] or list(cat)
+            key = random.choice(left)
+        if key not in cat:
+            raise KeyError(f"목록에 없는 작품: {key}")
+        w = cat[key]
+        pages = gather_sources(wiki, w[2], w[3])
+        work = ctx.run_dir / "classics" / key
+        work.mkdir(parents=True, exist_ok=True)
+        size = target_size(s.production.style)
+        target = int(s.script.target_chars_ko * 0.9)
+        data = plan(ctx.llm, kind, key, pages, lang, target)
+        scenes = [sc for sc in data.get("scenes", []) if sc.get("narration")][:8]
+        if not scenes:
+            raise RuntimeError("AI 가 해설 대본을 만들지 못했습니다")
+        lengths = [max(len(re.sub(r"\s", "", sc["narration"])) / s.script.chars_per_second * 1.25 + 1.5, 5)
+                   for sc in scenes]
+        visuals = []
+        if kind == "art":
+            filename = next((p["image"] for p in pages if p.get("image")), "")
+            info = wiki.commons_image(filename) if filename else None
+            if not info:
+                raise RuntimeError("이 작품의 퍼블릭 도메인 그림 파일을 찾지 못했습니다 (Commons 에 없음)")
+            src = wiki.download(info["url"], work / "painting.jpg", 60)
+            img = Image.open(src)
+            for i, sc in enumerate(scenes, 1):
+                out = work / f"scene_{i:02d}.jpg"
+                z = 1.0 if i == 1 else min(max(float(sc.get("zoom") or 2), 1.0), 3.2)
+                crop_focus(img, float(sc.get("focus_x", .5)), float(sc.get("focus_y", .5)), z, size).save(out,
+                                                                                                         quality=92)
+                visuals.append({**info, "kind": "image", "path": str(out)})
+        else:
+            vids = wiki.commons_videos(w[4])
+            if not vids:
+                raise RuntimeError(f"Wikimedia Commons 에서 '{w[0]}' 영상 파일을 찾지 못했습니다")
+            v = vids[0]
+            cache = base.data_dir / "classics" / "films"
+            cache.mkdir(parents=True, exist_ok=True)
+            film = cache / f"{key}{Path(v['url'].split('?')[0]).suffix or '.webm'}"
+            if not film.exists() or film.stat().st_size < 1000:
+                log.info("영화 파일 받는 중: %s (%s)", v["title"], v["url"])
+                part = film.with_suffix(film.suffix + ".part")
+                wiki.download(v["url"], part, 600)
+                part.replace(film)
+            from .production.composer import probe
+            dur = v["duration"] or probe(film)["duration"]
+            cuts = keyframe_times(film)
+            starts = pick_starts([float(sc.get("position") or i / len(scenes)) for i, sc in enumerate(scenes)],
+                                 lengths, dur, cuts)
+            for i, (st_, L) in enumerate(zip(starts, lengths), 1):
+                out = cut_clip(film, st_, L, work / f"scene_{i:02d}.mp4", size)
+                visuals.append({**{k: v[k] for k in ("url", "page", "author", "license", "source", "title")},
+                                "kind": "video", "path": str(out), "clip_start": st_})
+        sources = [p["url"] for p in pages]
+        research = {"sources": [{"url": p["url"], "title": p["title"], "publisher": "Wikipedia",
+                                 "published_date": "", "facts": []} for p in pages],
+                    "articles": [], "confidence": "user"}
+        script = {"title": data.get("title") or w[0], "hashtags": data.get("hashtags", []), "estimated_seconds": 0,
+                  "scenes": [{"idx": i, "narration": sc["narration"], "on_screen_text": sc.get("on_screen_text", ""),
+                              "visual_query": "", "visual_subject": "", "seconds": 0, "fixed_visual": vis}
+                             for i, (sc, vis) in enumerate(zip(scenes, visuals), 1)],
+                  "sources": sources, "risk_notes": f"{'명화' if kind == 'art' else '고전 영화'} 하이라이트 · {w[-1] if kind == 'film' else ''}".strip(" ·"),
+                  "title_ko": data.get("title_ko", ""), "summary_ko": data.get("summary_ko", ""),
+                  "classic": {"kind": kind, "key": key, "work": w[0], "work_ko": w[1]}}
+        topic_key = f"classic-{kind}-{key}"
+        script = normalize_script(script, topic_key, s.script.chars_per_second, set(sources))
+        from .writing.script_writer import ensure_cta
+        script = normalize_script(ensure_cta(script, s.script), topic_key, s.script.chars_per_second, set(sources))
+        script["source_details"] = source_details(script, research)
+        flags = ["length"] if script["estimated_seconds"] > s.script.max_seconds * s.production.max_tts_speed else []
+        t = Topic(run_id=ctx.run.id, key=topic_key, title=f"{w[0]} ({w[1]})", summary=script["summary_ko"],
+                  score=100, research=research, confidence="user", status="checked")
+        ctx.session.add(t)
+        ctx.session.flush()
+        go = produce_now and not flags
+        row = Script(topic_id=t.id, version=1, json=script, char_count=script["char_count"],
+                     est_seconds=script["estimated_seconds"], risk_flags=flags,
+                     approval_status="approved" if go else "pending_review",
+                     reviewer_note=("명화" if kind == "art" else "고전 영화") + " 하이라이트")
+        ctx.session.add(row)
+        ctx.set_status("pending_review")
+        ctx.session.commit()
+        return {"run": name, "script_id": row.id, "title": script["title"], "title_ko": script["title_ko"],
+                "work": label(kind, key), "seconds": script["estimated_seconds"], "approved": go, "flags": flags,
+                "note": w[-1] if kind == "film" else ""}

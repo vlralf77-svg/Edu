@@ -411,7 +411,10 @@ def profile_of(run_name: str) -> str:
 
 def profile_label(run_name: str) -> str:
     icon, name = PROFILES[profile_of(run_name)]
-    return f"{icon} {name}".strip() + (" · 📰 기사" if "-url" in (run_name or "") else "")
+    n = run_name or ""
+    extra = " · 📰 기사" if "-url" in n else " · 🎨 명화" if n.endswith("-art") or "-art-" in n else \
+        " · 🎬 고전 영화" if n.endswith("-film") or "-film-" in n else ""
+    return f"{icon} {name}".strip() + extra
 
 
 def allowed_moods(settings: Settings) -> list[str] | None:

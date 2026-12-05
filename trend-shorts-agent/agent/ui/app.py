@@ -147,6 +147,25 @@ if page == PAGES[0]:
                 (folder / Path(u.name).name).write_bytes(u.getvalue())
             start_job("quiz", ["quiz", "--folder", str(folder), "--count", str(min(len(ups), 10))])
 
+    st.subheader("🎨 명화 · 🎬 고전 영화 하이라이트")
+    st.caption("저작권이 끝난(퍼블릭 도메인) 명화·옛날 영화를 위키백과 해설과 함께 하이라이트로 만듭니다. "
+               "그림은 장면마다 이야기하는 부분을 확대하고, 영화는 실제 장면을 잘라 씁니다 (원래 소리 대신 해설 + 직접 만든 음악).")
+    from agent.classics import ARTWORKS, FILMS, label as clabel
+    cl1, cl2 = st.columns(2)
+    clang = st.radio("해설 언어", ["ja", "ko"], horizontal=True, key="cl_lang",
+                     format_func={"ja": "🇯🇵 일본어", "ko": "🇰🇷 한국어"}.get)
+    art = cl1.selectbox("🎨 명화", [""] + list(ARTWORKS), key="cl_art",
+                        format_func=lambda k: "🎲 추천 (아직 안 만든 그림)" if not k else clabel("art", k))
+    if cl1.button("🎨 명화 하이라이트 만들기", use_container_width=True):
+        start_job("classic", ["classic", "art", "--lang", clang, *(["--work", art] if art else [])])
+    film = cl2.selectbox("🎬 고전 영화", [""] + list(FILMS), key="cl_film",
+                         format_func=lambda k: "🎲 추천 (아직 안 만든 영화)" if not k else
+                         clabel("film", k) + (" ⚠️" if FILMS[k][-1] else ""))
+    if film and FILMS[film][-1]:
+        cl2.caption(f"⚠️ {FILMS[film][-1]} — 해당 지역 시청자에게 저작권 신고가 들어올 수 있어요")
+    if cl2.button("🎬 고전 영화 하이라이트 만들기", use_container_width=True):
+        start_job("classic", ["classic", "film", "--lang", clang, *(["--work", film] if film else [])])
+
     st.subheader("📊 엑셀로 만들기")
     st.caption("한 줄 = 영상 하나. 대본을 적으면 그 문장 그대로 읽고(장면 화면만 AI 가 정함), 대본 없이 기사 링크만 적으면 "
                "기사를 읽고 대본을 새로 씁니다. '바로 제작'=Y 는 검토 없이 영상까지 만듭니다.")

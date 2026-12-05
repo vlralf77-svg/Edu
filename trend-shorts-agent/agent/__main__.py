@@ -76,6 +76,25 @@ def from_excel(path: Path = typer.Argument(..., help="엑셀(.xlsx) 또는 CSV �
         typer.echo("\n✅ 후보 검토에서 확인·승인 후 제작하세요.")
 
 
+@app.command("classic")
+def classic(kind: str = typer.Argument("art", help="art(명화) | film(고전 영화)"),
+            work: str = typer.Option("", "--work", help="작품 키 (비우면 추천: 아직 안 만든 작품)"),
+            lang: str = typer.Option("ja", "--lang", help="ja(일본어) | ko(한국어)"),
+            review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로")):
+    """🎨 명화 · 🎬 고전 영화 하이라이트 (퍼블릭 도메인 작품 + 위키백과 해설)"""
+    from .classics import make_classic
+    from .pipeline import produce as _p
+    res = make_classic(kind, work, lang, produce_now=not review)
+    typer.echo(f"{res['work']} → 대본: {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초")
+    if res.get("note"):
+        typer.echo(f"⚠️ 저작권 참고: {res['note']}")
+    if res["approved"]:
+        p = _p(res["script_id"])
+        typer.echo(f"제작 {p.status}: {p.video_path or p.error}")
+    else:
+        typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요." + (f" (⚠️ {', '.join(res['flags'])})" if res["flags"] else ""))
+
+
 @app.command("excel-template")
 def excel_template(path: Path = typer.Argument(Path("data/엑셀양식_숏폼.xlsx"))):
     """📊 엑셀 양식 파일 만들기"""

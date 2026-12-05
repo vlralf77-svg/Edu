@@ -361,6 +361,11 @@ class VisualFetcher:
         return None
 
     def fetch(self, scene: dict, base: Path, duration: float) -> dict:
+        fixed = scene.get("fixed_visual")
+        if fixed and Path(fixed.get("path", "")).exists():  # 🎨 명화·🎬 고전 영화: 미리 준비한 화면 (출처 정보 포함)
+            out = base.with_suffix(Path(fixed["path"]).suffix)
+            shutil.copyfile(fixed["path"], out)
+            return {**fixed, "path": str(out)}
         user = scene.get("user_image")
         if user and Path(user).suffix.lower() in (".mp4", ".mov", ".webm", ".m4v") and Path(user).exists():
             out = base.with_suffix(Path(user).suffix.lower())

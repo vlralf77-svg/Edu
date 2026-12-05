@@ -24,6 +24,7 @@ JOB_LABELS = {
     "from-url": "기사 링크로 영상 만들기",
     "quiz": "어린이 그림자 퀴즈 영상",
     "from-excel": "엑셀로 영상 만들기",
+    "classic": "명화·고전 영화 하이라이트",
     "youtube-login": "YouTube 계정 연결",
 }
 
