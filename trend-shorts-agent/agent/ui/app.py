@@ -360,7 +360,9 @@ elif page == PAGES[3]:
     s = settings
     MODELS = {"claude-opus-5-5": "Opus 5.5 (품질 우선)", "claude-sonnet-5-5": "Sonnet 5.5 (균형)",
               "claude-haiku-5-5": "Haiku 5.5 (비용 최소)"}
-    VIS = {"commons": "인물·기관 실제 사진 (Wikimedia)", "pexels_video": "Pexels 실사 영상", "pixabay_video": "Pixabay 실사 영상",
+    VIS = {"wiki_lead": "위키백과 대표 사진 (인물·기관 정확한 사진)", "commons": "인물·기관 실제 사진 (Wikimedia)",
+           "pexels_video": "Pexels 실사 영상", "pixabay_video": "Pixabay 실사 영상",
+           "pixabay_video_anim": "Pixabay 애니메이션 영상", "pixabay_illust": "Pixabay 일러스트",
            "pexels": "Pexels 사진", "pixabay": "Pixabay 사진"}
     with st.form("settings"):
         c1, c2 = st.columns(2)
@@ -388,9 +390,12 @@ elif page == PAGES[3]:
                                   index=list(KOREAN_VOICES).index(s.production.edge_voice)
                                   if s.production.edge_voice in KOREAN_VOICES else 0, format_func=KOREAN_VOICES.get)
             voice = st.text_input("ElevenLabs 보이스 ID", s.production.voice_id)
-            vis = st.multiselect("화면 소스 (위에서부터 우선)", list(VIS), s.production.visual_sources, format_func=VIS.get)
-            cats = st.multiselect("수집 카테고리 (비우면 전체)", [25, 24, 28, 17, 10, 20, 22, 26],
-                                  s.collect.category_ids,
+            # 목록에 없는 값이 저장돼 있으면 화면 전체가 오류로 멈추므로 선택지에 있는 것만 기본값으로
+            vis = st.multiselect("화면 소스 (위에서부터 우선)", list(VIS),
+                                 [v for v in s.production.visual_sources if v in VIS], format_func=VIS.get)
+            CATS = [25, 24, 28, 17, 10, 20, 22, 26]
+            cats = st.multiselect("수집 카테고리 (비우면 전체)", CATS,
+                                  [c for c in s.collect.category_ids if c in CATS],
                                   format_func={25: "뉴스·정치", 24: "엔터테인먼트", 28: "과학기술", 17: "스포츠",
                                                10: "음악", 20: "게임", 22: "인물·블로그", 26: "노하우·스타일"}.get)
             excl = st.text_input("제외 키워드 (쉼표로 구분)", ", ".join(s.collect.exclude_keywords))
@@ -470,7 +475,8 @@ elif page == PAGES[4]:
     full_now = (not settings.review.require_approval) and settings.publish.auto_upload
     with st.form("fullauto"):
         PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구", "japan": "🇯🇵 일본 (일본어)"}
-        profs = st.multiselect("매일 만들 분야", list(PROF), settings.schedule.profiles or ["general"],
+        profs = st.multiselect("매일 만들 분야", list(PROF),
+                               [p for p in settings.schedule.profiles if p in PROF] or ["general"],
                                format_func=PROF.get)
         auto_approve = st.toggle("자동 승인 (사람 검토 없이 제작)", not settings.review.require_approval,
                                  help="명예훼손·의료·투자·신뢰도 낮음 등 리스크 표시가 있는 대본은 자동 승인하지 않습니다")
