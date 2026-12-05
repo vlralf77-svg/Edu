@@ -185,6 +185,53 @@ class WikiClient:
     def download(self, url: str, out: Path, max_mb: float) -> Path:
         return self.c.download(url, out, max_mb)
 
+    def download_resumable(self, url: str, part: Path, max_mb: float, tries: int = 12, wait=None) -> Path:
+        """큰 영화 파일 받기: 서버가 중간에 연결을 끊어도(peer closed connection) 받은 곳부터 이어 받는다.
+        .part 파일이 남아 있으면 다음 실행에서도 이어 받는다."""
+        import time
+        import httpx
+        wait = wait or time.sleep
+        total = None
+        for attempt in range(1, tries + 1):
+            have = part.stat().st_size if part.exists() else 0
+            if total and have >= total:
+                return part
+            headers = {"Range": f"bytes={have}-"} if have else {}
+            try:
+                with self.http.stream("GET", url, headers=headers, timeout=httpx.Timeout(60, connect=30)) as r:
+                    if r.status_code == 416:          # 이미 다 받음
+                        return part
+                    r.raise_for_status()
+                    if have and r.status_code != 206:  # 이어 받기를 지원 안 하면 처음부터
+                        have = 0
+                    rng = r.headers.get("content-range", "")
+                    total = int(rng.rsplit("/", 1)[1]) if "/" in rng and rng.rsplit("/", 1)[1].isdigit() else \
+                        (have + int(r.headers.get("content-length", 0)) or None)
+                    if total and total > max_mb * 1024 * 1024:
+                        raise ValueError(f"파일이 너무 큼 ({total / 1e6:.0f}MB > {max_mb}MB): {url}")
+                    with open(part, "ab" if have else "wb") as f:
+                        last_log = time.time()
+                        for chunk in r.iter_bytes(1 << 16):
+                            f.write(chunk)
+                            if time.time() - last_log > 10 and total:
+                                last_log = time.time()
+                                log.info("영화 파일 받는 중 %.0f / %.0fMB", f.tell() / 1e6, total / 1e6)
+                size = part.stat().st_size
+                if not total or size >= total:
+                    return part
+                log.warning("연결이 끊겼습니다 (%.0f / %.0fMB) → 이어 받기", size / 1e6, total / 1e6)
+            except (httpx.TransportError, httpx.RemoteProtocolError) as e:
+                size = part.stat().st_size if part.exists() else 0
+                log.warning("영화 파일 받기 중 연결 끊김 (%d/%d회, %.0fMB 받음): %s → %d초 뒤 이어 받기",
+                            attempt, tries, size / 1e6, str(e)[:120], min(5 * attempt, 30))
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (429, 500, 502, 503, 504):
+                    raise
+                log.warning("서버 혼잡(%s) → 잠시 뒤 이어 받기", e.response.status_code)
+            wait(min(5 * attempt, 30))
+        raise RuntimeError(f"영화 파일을 끝까지 받지 못했습니다 ({tries}번 이어 받기 시도). 인터넷 연결을 확인하고 "
+                           "다시 실행하면 받은 곳부터 이어서 받습니다.")
+
 
 def gather_sources(wiki: WikiClient, en_title: str, ja_title: str) -> list[dict]:
     pages = []
@@ -412,7 +459,7 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
             if not film.exists() or film.stat().st_size < 1000:
                 log.info("영화 파일 받는 중: %s (%s)", v["title"], v["url"])
                 part = film.with_suffix(film.suffix + ".part")
-                wiki.download(v["url"], part, 600)
+                wiki.download_resumable(v["url"], part, 900)
                 part.replace(film)
             from .production.composer import probe
             try:

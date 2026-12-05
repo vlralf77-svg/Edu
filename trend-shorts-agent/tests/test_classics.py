@@ -201,3 +201,33 @@ def test_plan_shots_intro_and_film_end():
     assert len({s for s, _ in near_end}) == len(near_end)                                   # 같은 샷 반복 없음
     assert abs(sum(L for _, L in near_end) - 5.4) < 0.01                                    # 장면 길이는 그대로
     assert plan_shots(10, 8, [16, 22, 30], 120) == [(10, 2.667), (16, 2.667), (22, 2.667)]  # 장면 전환점에서 샷 시작
+
+
+def test_film_download_resumes_after_disconnect(tmp_path):
+    """서버가 중간에 연결을 끊어도(RemoteProtocolError) 받은 곳부터 이어 받는다."""
+    data = bytes(range(256)) * 4000            # 약 1MB
+    calls = []
+
+    class Cut(httpx.SyncByteStream):
+        def __init__(self, body):
+            self.body = body
+
+        def __iter__(self):
+            yield self.body[: len(self.body) // 3]
+            raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")
+
+    def handler(req):
+        rng = req.headers.get("range")
+        start = int(rng.split("=")[1].rstrip("-")) if rng else 0
+        calls.append(start)
+        body = data[start:]
+        headers = {"content-length": str(len(body))}
+        if rng:
+            headers["content-range"] = f"bytes {start}-{len(data) - 1}/{len(data)}"
+        stream = Cut(body) if len(calls) <= 2 else httpx.ByteStream(body)
+        return httpx.Response(206 if rng else 200, headers=headers, stream=stream)
+    wiki = WikiClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    part = tmp_path / "film.webm.part"
+    wiki.download_resumable("https://upload.wikimedia.org/x.webm", part, 10, wait=lambda s: None)
+    assert part.read_bytes() == data
+    assert calls[0] == 0 and calls[1] > 0 and calls[2] > calls[1]       # 처음 → 이어서 → 이어서
