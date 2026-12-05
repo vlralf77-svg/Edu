@@ -104,6 +104,28 @@ def label(kind: str, key: str, lang: str = "ko") -> str:
 
 
 # ---------------------------------------------------------------- 위키백과 · Commons
+STOP_WORDS = {"the", "a", "an", "of", "to", "in", "at", "on", "with", "and", "film", "le", "la", "les", "l", "de",
+              "des", "du", "d", "un", "une", "en", "das", "der", "die", "des", "dr"}
+
+
+def _words(text: str) -> list[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", text.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return [w for w in re.findall(r"[a-z0-9]+", t) if w not in STOP_WORDS and not re.fullmatch(r"\d{4}", w)]
+
+
+def film_names(w: tuple) -> list[str]:
+    """파일 이름 확인용 작품 제목들: 영어 위키 제목(괄호 빼고) · 검색어(연도 앞까지)."""
+    names = [re.sub(r"\(.*?\)", "", w[2]).strip(), re.split(r"\s\d{4}\b", w[4])[0].strip()]
+    return [n for n in dict.fromkeys(names) if _words(n)]
+
+
+def title_matches(title: str, names: list[str]) -> bool:
+    have = set(_words(re.sub(r"^File:", "", title)))
+    return any(set(_words(n)) <= have for n in names)
+
+
 class WikiClient:
     COMMONS = "https://commons.wikimedia.org/w/api.php"
 
@@ -155,8 +177,10 @@ class WikiClient:
                     "source": "wikimedia_commons", "title": p.get("title", "")}
         return None
 
-    def commons_videos(self, query: str) -> list[dict]:
-        """퍼블릭 도메인·자유 라이선스 영상 파일 (긴 것 = 전편 우선)."""
+    def commons_videos(self, query: str, names: list[str] | None = None) -> list[dict]:
+        """퍼블릭 도메인·자유 라이선스 영상 파일 (긴 것 = 전편 우선).
+        names 를 주면 파일 이름에 작품 제목 낱말이 모두 들어 있는 것만 (예: '달 세계 여행' 검색에
+        NASA 달 탐사 중계 영상이 섞여 나오는 것을 막음)."""
         from .production.visuals import _strip_html, commons_license_ok
         r = self.http.get(self.COMMONS, params={
             "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
@@ -171,6 +195,9 @@ class WikiClient:
             if not info.get("url") or not commons_license_ok(lic):
                 continue
             if re.search(r"trailer|予告|teaser|excerpt|clip", p.get("title", ""), re.I):
+                continue
+            if names and not title_matches(p.get("title", ""), names):
+                log.info("작품과 관계없는 영상 제외: %s", p.get("title", ""))
                 continue
             derivs = [d for d in info.get("derivatives", []) if "video/" in d.get("type", "")
                       and 300 <= int(d.get("height") or 0) <= 480]
@@ -449,18 +476,33 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
                                                                                                          quality=92)
                 visuals.append({**info, "kind": "image", "path": str(out)})
         else:
-            vids = wiki.commons_videos(w[4])
+            names = film_names(w)
+            vids = wiki.commons_videos(w[4], names)
+            if not vids and names and names[0] != w[4]:
+                vids = wiki.commons_videos(names[0], names)
             if not vids:
                 raise RuntimeError(f"Wikimedia Commons 에서 '{w[0]}' 영상 파일을 찾지 못했습니다")
-            v = vids[0]
             cache = base.data_dir / "classics" / "films"
             cache.mkdir(parents=True, exist_ok=True)
-            film = cache / f"{key}{Path(v['url'].split('?')[0]).suffix or '.webm'}"
-            if not film.exists() or film.stat().st_size < 1000:
-                log.info("영화 파일 받는 중: %s (%s)", v["title"], v["url"])
-                part = film.with_suffix(film.suffix + ".part")
-                wiki.download_resumable(v["url"], part, 900)
-                part.replace(film)
+            film, v, errors = None, None, []
+            for cand in vids[:4]:
+                import hashlib
+                tag = hashlib.sha1(cand["url"].encode()).hexdigest()[:8]   # 파일마다 다른 이름 (다른 영상에 이어 붙지 않게)
+                f = cache / f"{key}-{tag}{Path(cand['url'].split('?')[0]).suffix or '.webm'}"
+                if not f.exists() or f.stat().st_size < 1000:
+                    log.info("영화 파일 받는 중: %s (%s)", cand["title"], cand["url"])
+                    part = f.with_suffix(f.suffix + ".part")
+                    try:
+                        wiki.download_resumable(cand["url"], part, 900)
+                    except ValueError as e:          # 너무 큰 파일 → 다음 후보
+                        log.warning("%s → 다른 파일을 찾습니다", e)
+                        errors.append(str(e))
+                        continue
+                    part.replace(f)
+                film, v = f, cand
+                break
+            if film is None:
+                raise RuntimeError("영화 파일이 모두 너무 커서 받지 않았습니다: " + " / ".join(errors))
             from .production.composer import probe
             try:
                 dur = probe(film)["duration"] or v["duration"]   # 실제 파일 길이 (Commons 정보는 틀릴 수 있음)

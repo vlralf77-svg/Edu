@@ -52,7 +52,10 @@ def wiki_transport(film: bytes = b"", license_name="Public domain"):
                     "extmetadata": {"LicenseShortName": {"value": "Public domain"},
                                     "Artist": {"value": "Georges Méliès"}}}]},
                 "8": {"title": "File:Trailer.webm", "videoinfo": [{"url": "https://x/t.webm", "duration": 99,
-                      "extmetadata": {"LicenseShortName": {"value": "Public domain"}}}]}}}})
+                      "extmetadata": {"LicenseShortName": {"value": "Public domain"}}}]},
+                "9": {"title": "File:NASA's Artemis II Crew Launches To The Moon (Official Broadcast).webm",
+                      "videoinfo": [{"url": "https://x/nasa.webm", "duration": 9999,
+                                     "extmetadata": {"LicenseShortName": {"value": "Public domain"}}}]}}}})
         if u.endswith("p.jpg"):
             return httpx.Response(200, content=_painting())
         if u.endswith(".webm"):
@@ -137,7 +140,8 @@ def test_make_film_highlight_and_produce(settings, monkeypatch, film_bytes):
     assert all(sc["visual_reason"] for sc in j["scenes"])
     assert j["edit"]["transitions"] and j["edit"]["loudness"] == -15.0
     assert all(sc["fixed_visual"]["kind"] == "video" for sc in j["scenes"])
-    assert (settings.data_dir / "classics" / "films" / "trip_moon.webm").exists()     # 다음엔 다시 안 받음
+    assert [f.name for f in (settings.data_dir / "classics" / "films").glob("trip_moon-*.webm")]  # 다음엔 다시 안 받음
+    assert "nasa" not in j["scenes"][0]["fixed_visual"]["url"]          # 관계없는 긴 영상(NASA 중계)은 제외
     prod = produce(res["script_id"], settings=settings)
     assert prod.status == "produced", prod.error
     from pathlib import Path
@@ -231,3 +235,14 @@ def test_film_download_resumes_after_disconnect(tmp_path):
     wiki.download_resumable("https://upload.wikimedia.org/x.webm", part, 10, wait=lambda s: None)
     assert part.read_bytes() == data
     assert calls[0] == 0 and calls[1] > 0 and calls[2] > calls[1]       # 처음 → 이어서 → 이어서
+
+
+def test_film_title_match_rejects_unrelated_videos():
+    from agent.classics import FILMS, film_names, title_matches
+    names = film_names(FILMS["trip_moon"])
+    assert title_matches("File:Le Voyage dans la lune (1902) - Georges Méliès.webm", names)
+    assert title_matches("File:A Trip to the Moon (1902).ogv", names)
+    assert not title_matches("File:NASA's Artemis II Crew Launches To The Moon (Official Broadcast) (2).webm", names)
+    assert title_matches("File:L'Arrivee d'un train en gare de La Ciotat.webm", film_names(FILMS["train_arrival"]))
+    assert title_matches("File:The Gold Rush (1925).webm", film_names(FILMS["gold_rush"]))
+    assert not title_matches("File:Gold mining in Alaska.webm", film_names(FILMS["gold_rush"]))
