@@ -258,6 +258,8 @@ def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_sty
             c = f"\"{v.get('title', '').removeprefix('File:')}\" by {v.get('author')}, {v.get('license')}, via Wikimedia Commons {v.get('page', '')}"
         elif v.get("source") == "article":
             c = f"{T['photo']}: {v.get('author', '')} — {v.get('license', '')} ({T['original']} {v.get('page', '')})"
+        elif v.get("source") == "quote":   # 🎞 인용 클립 출처 (저작권법 제32조: 출처 명시)
+            c = f"{'引用' if lang == 'ja' else '인용'}: {v.get('credit') or v.get('title', '')}"
         elif v.get("source") in ("pexels", "pixabay"):
             c = f"{v['source'].capitalize()} — {v.get('author', '')} {v.get('page', '')}"
         else:
@@ -315,7 +317,14 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         hook = bool(script.get("hook"))   # ⚡ 결과 먼저 쇼츠
         for sc, dur in zip(scenes, durs):
             ov = work / f"title_{sc['idx']:02d}.png"
-            if hook and sc.get("emoji"):   # 🤔·🤫·💬 장면: 검은 화면 + 큰 이모지 + 한 줄 (강조어 색)
+            qc = sc.get("quote_clip") or {}
+            if qc and Path(qc.get("path", "")).exists():   # 🎞 인용 클립 (제작자가 준비, 최대 3초·액자·「引用」 표시)
+                from ..anime import quote_media
+                msize = (1920, 1080) if p.style == "frame" else size
+                vis = quote_media(Path(qc["path"]), qc.get("credit", ""), dur + xd, msize,
+                                  work / f"scene_{sc['idx']:02d}.mp4", p.font_path,
+                                  caption=sc.get("on_screen_text", ""), lang=lang)
+            elif hook and sc.get("emoji"):   # 🤔·🤫·💬 장면: 검은 화면 + 큰 이모지 + 한 줄 (강조어 색)
                 from ..hook import emoji_card
                 # 자막이 켜져 있으면 문구는 자막이 보여 주므로 이모지만 (같은 글이 두 번 보이지 않게)
                 text = "" if p.burn_subtitles else (sc.get("on_screen_text") or sc["narration"][:20])

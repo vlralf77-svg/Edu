@@ -181,6 +181,82 @@ if page == PAGES[0]:
     if cl2.button("🎬 고전 영화 하이라이트 만들기", use_container_width=True):
         start_job("classic", ["classic", "film", "--lang", clang, *rv, *(["--work", film] if film else [])])
 
+    from agent.classics import ANIME_FILMS
+    st.markdown("**🧸 옛날 애니메이션 (저작권이 끝난 작품 · 실제 영상이 나와요)**")
+    amade = made_works(settings, "film")
+    aleft = [k for k in ANIME_FILMS if k not in amade] or ANIME_FILMS
+    old_anime = st.selectbox("🧸 옛날 애니메이션", [""] + ANIME_FILMS, key="cl_anime",
+                             format_func=lambda k: "🎲 추천 (아직 안 만든 애니)" if not k else
+                             clabel("film", k) + (" ⚠️" if FILMS[k][-1] else "") + (" ✅ 만듦" if k in amade else ""))
+    if old_anime and FILMS[old_anime][-1]:
+        st.caption(f"⚠️ {FILMS[old_anime][-1]}")
+    if st.button("🧸 옛날 애니 하이라이트 만들기", use_container_width=True):
+        import random as _rnd
+        start_job("classic", ["classic", "film", "--lang", clang, *rv, "--work", old_anime or _rnd.choice(aleft)])
+
+    st.subheader("📺 애니 잡학 시리즈")
+    st.caption("작품 이름을 넣으면 위키백과를 읽고 15~20편 기획표(등장인물·명장면·뒷이야기)를 만든 뒤, "
+               "편마다 ⚡ 결과 먼저 쇼츠로 만듭니다. 애니 그림·영상은 쓰지 않고 자막·이모지·숫자 화면으로 만들어요. "
+               "🎞 직접 준비한 클립을 올린 편에만 3초 인용으로 들어갑니다.")
+    from agent.anime import (KIND_KO, episode_clips, list_series, made_episodes, save_clip, save_series)
+    a1, a2, a3 = st.columns([3, 1, 1])
+    awork = a1.text_input("작품 이름 (일본어 제목이 가장 정확해요)", "巨人の星", key="an_work")
+    an = a2.number_input("편 수", 5, 25, 18, key="an_n")
+    alang = a3.radio("언어", ["ja", "ko"], key="an_lang", format_func={"ja": "🇯🇵 일본어", "ko": "🇰🇷 한국어"}.get)
+    if st.button("📝 기획표 만들기", use_container_width=True):
+        start_job("anime-plan", ["anime-plan", awork, "--lang", alang, "--n", str(int(an))])
+    sers = list_series(settings)
+    if sers:
+        pick = st.selectbox("기획표", [x["slug"] for x in sers], key="an_series",
+                            format_func=lambda k: next(f"{x['work_ja']} ({x.get('work_ko', '')}) · {len(x['episodes'])}편"
+                                                       for x in sers if x["slug"] == k))
+        ser = next(x for x in sers if x["slug"] == pick)
+        done = made_episodes(settings, pick)
+        st.dataframe([{"편": e["idx"], "만듦": "✅" if e["idx"] in done else "",
+                       "종류": KIND_KO.get(e.get("kind"), ""), "제목": e["title"], "한국어": e.get("title_ko", ""),
+                       "0초 훅": e.get("hook_ko", ""), "클립": len(episode_clips(settings, pick, e["idx"])) or "",
+                       "결말": "⚠️" if e.get("spoiler") else ""} for e in ser["episodes"]],
+                     hide_index=True, use_container_width=True)
+        ep_ids = [e["idx"] for e in ser["episodes"]]
+        b1, b2 = st.columns(2)
+        sel = b1.multiselect("만들 편", ep_ids, default=[i for i in ep_ids if i not in done][:1], key="an_eps")
+        areview = b2.checkbox("렌더 전에 대본 확인하기", key="an_review")
+        c1, c2 = st.columns(2)
+        if c1.button("🎬 선택한 편 만들기", use_container_width=True, disabled=not sel):
+            start_job("anime", ["anime-make", pick, *[a for i in sel for a in ("--ep", str(i))],
+                                *(["--review"] if areview else [])])
+        if c2.button("⏭ 다음 안 만든 편 1개 만들기", use_container_width=True):
+            start_job("anime", ["anime-make", pick, "--next", *(["--review"] if areview else [])])
+        with st.expander("🎞 인용 클립 넣기 (선택 · 직접 준비한 클립만)"):
+            st.warning("일본 저작권법 제32조(引用) 요건에 맞춰 클립 하나 최대 3초, 영상의 20% 이하로 액자 안에 「引用」 표시와 "
+                       "출처를 붙여 넣습니다. 그래도 YouTube Content ID 가 자동으로 잡아 수익이 원작사로 가거나 차단될 수 "
+                       "있어요 → 처음 몇 편은 비공개로 올려 확인하세요. 유튜브 다운로드·DVD 복사 방지 해제로 얻은 클립은 "
+                       "쓰지 마세요 (약관·법 위반).")
+            credit = st.text_input("출처 표기 (예: 『巨人の星』©梶原一騎・川崎のぼる/講談社・TMS)", ser.get("credit", ""),
+                                   key="an_credit")
+            if credit != ser.get("credit", "") and st.button("출처 표기 저장"):
+                ser["credit"] = credit
+                save_series(settings, ser)
+                st.success("저장했어요")
+            cep = st.selectbox("클립을 넣을 편", ep_ids, key="an_clip_ep",
+                               format_func=lambda i: f"{i}. " + next(e["title"] for e in ser["episodes"] if e["idx"] == i)
+                               + f" — 추천 장면: {next(e.get('quote_hint', '') for e in ser['episodes'] if e['idx'] == i)}")
+            ok = st.checkbox("합법적으로 준비한 클립이며, Content ID 등 위험을 이해했습니다", key="an_clip_ok")
+            ups = st.file_uploader("클립 (mp4·mov·webm, 원하는 장면부터 시작하게 잘라서 · 3초 넘는 부분은 자동으로 잘림)",
+                                   type=["mp4", "mov", "webm", "m4v", "mkv"], accept_multiple_files=True,
+                                   key="an_clip_up", disabled=not ok)
+            if ups and ok and st.button("클립 저장"):
+                for u in ups:
+                    save_clip(settings, pick, cep, u.name, u.getvalue())
+                st.success(f"{len(ups)}개 저장 — 이 편을 (다시) 만들면 들어갑니다")
+            have = episode_clips(settings, pick, cep)
+            if have:
+                st.caption("이 편의 클립: " + ", ".join(p.name.split("_", 1)[1] for p in have))
+                if st.button("이 편의 클립 모두 지우기"):
+                    for p_ in have:
+                        p_.unlink(missing_ok=True)
+                    st.rerun()
+
     st.subheader("📊 엑셀로 만들기")
     st.caption("한 줄 = 영상 하나. 대본을 적으면 그 문장 그대로 읽고(장면 화면만 AI 가 정함), 대본 없이 기사 링크만 적으면 "
                "기사를 읽고 대본을 새로 씁니다. '바로 제작'=Y 는 검토 없이 영상까지 만듭니다.")

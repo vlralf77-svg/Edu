@@ -96,6 +96,48 @@ def classic(kind: str = typer.Argument("art", help="art(명화) | film(고전 �
         typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요." + (f" (⚠️ {', '.join(res['flags'])})" if res["flags"] else ""))
 
 
+@app.command("anime-plan")
+def anime_plan(work: str = typer.Argument(..., help="작품 이름 (예: 巨人の星)"),
+               lang: str = typer.Option("ja", "--lang", help="ja | ko"),
+               n: int = typer.Option(18, "--n", help="편 수 (5~25)")):
+    """📺 애니 잡학 시리즈 기획표 만들기 (위키백과 사실 기반)"""
+    from .anime import KIND_KO, plan_series
+    s = plan_series(work, lang, n)
+    typer.echo(f"{s['work_ja']} ({s.get('work_ko', '')}) — {len(s['episodes'])}편 기획표 (이름: {s['slug']})")
+    for e in s["episodes"]:
+        typer.echo(f"{e['idx']:2d}. [{KIND_KO.get(e['kind'], e['kind'])}] {e['title']} — {e.get('hook_ko', '')}"
+                   + (" ⚠️결말" if e.get("spoiler") else ""))
+
+
+@app.command("anime-make")
+def anime_make(slug: str = typer.Argument(..., help="기획표 이름 (anime-plan 결과)"),
+               ep: list[int] = typer.Option([], "--ep", help="만들 편 번호 (여러 번 가능)"),
+               nxt: bool = typer.Option(False, "--next", help="아직 안 만든 다음 편 1개"),
+               review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로")):
+    """📺 애니 잡학 쇼츠 만들기 (⚡ 결과 먼저 · 🎞 올린 인용 클립이 있으면 넣음)"""
+    from .anime import make_episode, next_episode
+    from .config import get_settings
+    from .pipeline import produce as _p
+    eps = list(ep)
+    if nxt:
+        n_ = next_episode(get_settings(), slug)
+        if n_ is None:
+            typer.echo("모든 편을 이미 만들었어요")
+            raise typer.Exit()
+        eps.append(n_)
+    if not eps:
+        raise typer.BadParameter("--ep 번호 또는 --next 를 주세요")
+    for i in eps:
+        res = make_episode(slug, i, produce_now=not review)
+        typer.echo(f"{i}편 → {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초"
+                   + (f" · 🎞 인용 {res['quotes']}개" if res["quotes"] else ""))
+        if res["approved"]:
+            p = _p(res["script_id"])
+            typer.echo(f"  제작 {p.status}: {p.video_path or p.error}")
+        else:
+            typer.echo("  ✅ 후보 검토에서 확인·승인 후 제작하세요.")
+
+
 @app.command("classic-films")
 def classic_films(new: bool = typer.Option(False, "--new", help="🔄 다른 영화로 목록 바꾸기")):
     """🎬 지금 고전 영화 목록 보기 (--new: 다른 영화로 바꾸기)"""

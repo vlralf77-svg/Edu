@@ -276,3 +276,9 @@ def test_recommend_picks_from_current_film_list(settings, monkeypatch):
         classics.make_classic("film", "", "ja", settings=settings, wiki=object())
     assert set(seen["pool"]) <= set(classics.film_list(settings))
 
+
+
+def test_old_anime_group_in_pool():
+    from agent.classics import ANIME_FILMS, FILMS, film_names
+    assert len(ANIME_FILMS) >= 10 and all(k in FILMS for k in ANIME_FILMS)
+    assert all(film_names(FILMS[k]) for k in ANIME_FILMS)

@@ -141,6 +141,25 @@ FILMS.update({
     "kobutori": ("瘤取り", "혹부리 영감", "Kobutori (1929 film)", "こぶとり爺さん", "Kobutori 1929",
                  "山本早苗, 1929年", ""),
 })
+# 🧸 옛날 애니메이션 (퍼블릭 도메인) — 실제 영상이 나오는 애니 쇼츠
+TM_NOTE = "영상은 퍼블릭 도메인이지만 캐릭터 이름·모습은 상표로 보호될 수 있음 — 제목·썸네일에 공식 로고 사용 금지"
+FILMS.update({
+    "feline_follies": ("フィーライン・フォーリーズ", "펠릭스 더 캣: 고양이 소동", "Feline Follies", "フィリックス・ザ・キャット",
+                       "Feline Follies 1919", "パット・サリバン／オットー・メスマー, 1919年", TM_NOTE),
+    "superman_1941": ("スーパーマン (フライシャー版)", "슈퍼맨 (플라이셔판)", "Superman (1941 film)",
+                      "スーパーマン (1941年のアニメ)", "Superman 1941 Fleischer", "マックス・フライシャー, 1941年",
+                      "미국 퍼블릭 도메인 · " + TM_NOTE),
+    "popeye_sindbad": ("ポパイとシンドバッド", "뽀빠이와 신드바드", "Popeye the Sailor Meets Sindbad the Sailor",
+                       "ポパイ", "Popeye the Sailor Meets Sindbad the Sailor 1936", "デイヴ・フライシャー, 1936年",
+                       "미국 퍼블릭 도메인 · " + TM_NOTE),
+    "gulliver_1939": ("ガリバー旅行記", "걸리버 여행기 (1939)", "Gulliver's Travels (1939 film)",
+                      "ガリバー旅行記 (1939年の映画)", "Gulliver's Travels 1939", "デイヴ・フライシャー, 1939年",
+                      "미국 퍼블릭 도메인"),
+    "prince_achmed": ("アクメッド王子の冒険", "아크메드 왕자의 모험", "The Adventures of Prince Achmed", "アクメッド王子の冒険",
+                      "Die Abenteuer des Prinzen Achmed 1926", "ロッテ・ライニガー, 1926年", EU_NOTE),
+})
+ANIME_FILMS = ["namakura", "kobutori", "gertie", "fantasmagorie", "little_nemo", "lusitania", "feline_follies",
+               "superman_1941", "popeye_sindbad", "gulliver_1939", "prince_achmed"]
 FILM_LIST_SIZE = 12
 DEFAULT_FILM_LIST = list(FILMS)[:FILM_LIST_SIZE]
 
