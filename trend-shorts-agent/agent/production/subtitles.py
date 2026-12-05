@@ -20,9 +20,12 @@ from .jatext import balanced_cut, cut_point, is_japanese
 JA_END = ("。", "？", "！", "?", "!")
 
 
-def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6) -> list[Cue]:
+def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6,
+               breaks: list[float] | None = None) -> list[Cue]:
+    """breaks: 장면이 바뀌는 시각 — 자막 한 덩어리가 두 장면에 걸치지 않게 그 앞에서 끊는다."""
     cues: list[Cue] = []
     buf: list[Word] = []
+    breaks = sorted(breaks or [])
     sep = "" if any(is_japanese(w.text) for w in words) else " "   # 일본어는 띄어쓰기 없이 붙임
 
     def flush():
@@ -31,6 +34,8 @@ def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6) -> 
             buf.clear()
 
     for w in words:
+        if buf and any(buf[-1].start < b <= w.start + 1e-3 for b in breaks):
+            flush()
         text = w.text
         # 한 단어가 너무 길면 강제로 쪼갠다
         while len(text) > max_chars:
@@ -48,11 +53,30 @@ def build_cues(words: list[Word], max_chars: int = 14, min_dur: float = 0.6) -> 
         if text.endswith((".", "?", "!", "요", "다.") + JA_END) and len(sep.join(x.text for x in buf)) >= max_chars * 0.6:
             flush()
     flush()
+    if sep == "":
+        cues = _merge_fragments(cues, max_chars, breaks)
     for i, c in enumerate(cues):  # 너무 짧은 자막은 다음 자막 시작 전까지 늘림
         nxt = cues[i + 1].start if i + 1 < len(cues) else c.end + min_dur
         if c.end - c.start < min_dur:
             c.end = min(c.start + min_dur, nxt)
     return cues
+
+
+_FRAGMENT = re.compile(r"^[\u3040-\u309f、。！？!?ー]{1,4}$")
+
+
+def _merge_fragments(cues: list[Cue], max_chars: int, breaks: list[float]) -> list[Cue]:
+    """조사·어미만 남은 화면(예: 'です。', 'ました。')은 앞 자막에 붙인다 (같은 장면 안에서만, 두 줄 이내)."""
+    out: list[Cue] = []
+    for c in cues:
+        prev = out[-1] if out else None
+        same_scene = prev is not None and not any(prev.start < b <= c.start + 1e-3 for b in breaks)
+        if prev and same_scene and _FRAGMENT.match(c.text) and len(prev.text + c.text) <= max_chars * 2:
+            prev.text += c.text
+            prev.end = c.end
+        else:
+            out.append(c)
+    return out
 
 
 def _ts(t: float, sep: str = ",") -> str:

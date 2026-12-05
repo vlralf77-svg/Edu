@@ -84,8 +84,10 @@ PLAN_SCHEMA = {
             "type": "object",
             "properties": {"idx": {"type": "integer"}, "narration": {"type": "string"},
                            "on_screen_text": {"type": "string"}, "focus_x": {"type": "number"},
-                           "focus_y": {"type": "number"}, "zoom": {"type": "number"}, "position": {"type": "number"}},
-            "required": ["idx", "narration", "on_screen_text", "focus_x", "focus_y", "zoom", "position"],
+                           "focus_y": {"type": "number"}, "zoom": {"type": "number"}, "position": {"type": "number"},
+                           "visual_reason": {"type": "string"}},
+            "required": ["idx", "narration", "on_screen_text", "focus_x", "focus_y", "zoom", "position",
+                         "visual_reason"],
             "additionalProperties": False}},
     },
     "required": ["title", "title_ko", "summary_ko", "hashtags", "scenes"], "additionalProperties": False,
@@ -254,16 +256,81 @@ def pick_starts(positions: list[float], lengths: list[float], duration: float, c
     return out
 
 
+# 편집 기준 (편집 프롬프트에서 이 프로그램이 할 수 있는 부분):
+#  - 샷 길이와 글자 교체 간격은 따로: 한 장면(=자막 몇 덩어리) 안에서도 영화 샷은 짧게 바뀐다
+#  - 인트로(첫 장면)는 가장 화려하게: 짧은 샷 + 서로 다른 전환 3종
+#  - 같은 영화 안 샷↔샷은 컷, 장면(그림)↔장면은 매번 다른 전환 (producer 에서)
+SHOT_SEC = 3.0          # 본문 샷 길이 목표
+INTRO_SHOT_SEC = 1.4    # 인트로 샷 길이 (빠르게)
+INTRO_TRANSITIONS = ["zoomin", "pixelize", "slideleft", "circleopen"]
+INTRO_XFADE = 0.3
+
+
+def plan_shots(start: float, length: float, cuts: list[float], duration: float, intro: bool = False) -> list[tuple]:
+    """장면 하나를 짧은 샷 여러 개로: 다음 샷은 앞 샷 뒤로 조금 건너뛴 장면 전환점에서 (몽타주)."""
+    target = INTRO_SHOT_SEC if intro else SHOT_SEC
+    n = max(1, round(length / target))
+    if intro:
+        n = min(n, len(INTRO_TRANSITIONS))     # 인트로 전환이 겹치지 않게 (최대 4샷 = 전환 3종)
+    each = length / n
+    shots, s = [], start
+    for k in range(n):
+        if k:
+            want = s + each * 1.8
+            nxt = [c for c in cuts if want <= c <= want + each * 2]
+            s = nxt[0] if nxt else want
+        s = round(min(max(s, 0), max(duration - each - 0.1, 0)), 2)
+        if shots and s < shots[-1][0] + shots[-1][1] * 0.9:   # 영화 끝에 닿으면 같은 샷을 반복하지 않고 샷 수를 줄임
+            k_left = n - len(shots)
+            shots = [(a, round(b + each * k_left / len(shots), 3)) for a, b in shots]
+            break
+        shots.append((s, round(each, 3)))
+    return shots
+
+
+def _fit_chain(size: tuple[int, int]) -> tuple[str, int, int]:
+    w, h = size[0] * 2 // 3 // 2 * 2, size[1] * 2 // 3 // 2 * 2   # 1280x720 / 720x1280 로 가볍게
+    return (f"split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20[bg];"
+            f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,"
+            f"fps=30,format=yuv420p"), w, h
+
+
 def cut_clip(film: Path, start: float, length: float, out: Path, size: tuple[int, int]) -> Path:
     """구간 자르기 + 화면 비율에 맞게 (남는 곳은 흐린 배경), 원래 소리 제거."""
     from .production.composer import run_ffmpeg
-    w, h = size[0] * 2 // 3 // 2 * 2, size[1] * 2 // 3 // 2 * 2   # 1280x720 / 720x1280 로 가볍게
-    fc = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20[bg];"
-          f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,"
-          f"format=yuv420p[v]")
-    run_ffmpeg(["-ss", f"{start:.2f}", "-i", str(film), "-t", f"{length:.2f}", "-filter_complex", fc, "-map", "[v]",
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(out)])
+    chain, _, _ = _fit_chain(size)
+    run_ffmpeg(["-ss", f"{start:.2f}", "-i", str(film), "-t", f"{length:.2f}", "-filter_complex", f"[0:v]{chain}[v]",
+                "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(out)])
     return out
+
+
+def cut_scene(film: Path, shots: list[tuple], out: Path, size: tuple[int, int], intro: bool = False) -> dict:
+    """샷 여러 개를 한 장면 클립으로. 본문은 컷, 인트로는 서로 다른 전환."""
+    from .production.composer import run_ffmpeg
+    chain, _, _ = _fit_chain(size)
+    if len(shots) == 1:
+        cut_clip(film, shots[0][0], shots[0][1], out, size)
+        return {"shots": shots, "transitions": []}
+    d = INTRO_XFADE if intro else 0
+    args, fc = [], []
+    for i, (s, L) in enumerate(shots):
+        args += ["-ss", f"{s:.2f}", "-t", f"{L + (d if i else 0):.3f}", "-i", str(film)]
+        fc.append(f"[{i}:v]{chain},settb=AVTB[s{i}]")
+    trans = []
+    if intro:
+        last, acc = "s0", shots[0][1]
+        for i in range(1, len(shots)):
+            t = INTRO_TRANSITIONS[(i - 1) % len(INTRO_TRANSITIONS)]
+            trans.append(t)
+            fc.append(f"[{last}][s{i}]xfade=transition={t}:duration={d}:offset={acc - d:.3f}[x{i}]")
+            last, acc = f"x{i}", acc + shots[i][1]
+        fc.append(f"[{last}]null[v]")
+    else:
+        fc.append("".join(f"[s{i}]" for i in range(len(shots))) + f"concat=n={len(shots)}:v=1:a=0[v]")
+        trans = ["cut"] * (len(shots) - 1)
+    run_ffmpeg([*args, "-filter_complex", ";".join(fc), "-map", "[v]", "-an", "-c:v", "libx264", "-preset",
+                "veryfast", "-crf", "20", str(out)])
+    return {"shots": shots, "transitions": trans}
 
 
 # ---------------------------------------------------------------- 대본
@@ -279,7 +346,9 @@ def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: i
                     "가리킨다. 1번 장면은 그림 전체(zoom 1), 나머지는 해설하는 인물·사물 쪽으로 확대(zoom 1.6~2.6). "
                     "position 은 0") if kind == "art" else
                    ("각 장면의 position(0~1)은 그 장면에서 이야기하는 대목이 영화 전체 길이 중 어디쯤인지 (처음 0, 끝 1). "
-                    "줄거리 순서대로 커지게. 유명한 장면(예: 로켓이 달의 눈에 박히는 장면)을 꼭 넣는다. focus_x·focus_y 0.5, zoom 1"))
+                    "2번 장면부터는 줄거리 순서대로 커지게. 1번(훅) 장면은 영화에서 가장 강렬하고 유명한 장면의 위치. "
+                    "focus_x·focus_y 0.5, zoom 1"),
+        tone="です・ます調" if lang == "ja" else "해요체(~해요, ~이에요)")
     data, _ = llm.complete_json(prompt, schema=PLAN_SCHEMA)
     return data
 
@@ -346,25 +415,34 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
                 wiki.download(v["url"], part, 600)
                 part.replace(film)
             from .production.composer import probe
-            dur = v["duration"] or probe(film)["duration"]
+            try:
+                dur = probe(film)["duration"] or v["duration"]   # 실제 파일 길이 (Commons 정보는 틀릴 수 있음)
+            except Exception:  # noqa: BLE001
+                dur = v["duration"]
             cuts = keyframe_times(film)
+            # 샷을 건너뛰며 쓰므로 장면이 차지하는 영화 구간은 길이의 약 2배
             starts = pick_starts([float(sc.get("position") or i / len(scenes)) for i, sc in enumerate(scenes)],
-                                 lengths, dur, cuts)
+                                 [L * 1.9 for L in lengths], dur, cuts)
             for i, (st_, L) in enumerate(zip(starts, lengths), 1):
-                out = cut_clip(film, st_, L, work / f"scene_{i:02d}.mp4", size)
+                shots = plan_shots(st_, L, cuts, dur, intro=i == 1)
+                info = cut_scene(film, shots, work / f"scene_{i:02d}.mp4", size, intro=i == 1)
                 visuals.append({**{k: v[k] for k in ("url", "page", "author", "license", "source", "title")},
-                                "kind": "video", "path": str(out), "clip_start": st_})
+                                "kind": "video", "path": str(work / f"scene_{i:02d}.mp4"), "clip_start": st_,
+                                "shots": info["shots"], "inner_transitions": info["transitions"]})
         sources = [p["url"] for p in pages]
         research = {"sources": [{"url": p["url"], "title": p["title"], "publisher": "Wikipedia",
                                  "published_date": "", "facts": []} for p in pages],
                     "articles": [], "confidence": "user"}
         script = {"title": data.get("title") or w[0], "hashtags": data.get("hashtags", []), "estimated_seconds": 0,
                   "scenes": [{"idx": i, "narration": sc["narration"], "on_screen_text": sc.get("on_screen_text", ""),
-                              "visual_query": "", "visual_subject": "", "seconds": 0, "fixed_visual": vis}
+                              "visual_query": "", "visual_subject": "", "seconds": 0, "fixed_visual": vis,
+                              "visual_reason": sc.get("visual_reason", "")}
                              for i, (sc, vis) in enumerate(zip(scenes, visuals), 1)],
                   "sources": sources, "risk_notes": f"{'명화' if kind == 'art' else '고전 영화'} 하이라이트 · {w[-1] if kind == 'film' else ''}".strip(" ·"),
                   "title_ko": data.get("title_ko", ""), "summary_ko": data.get("summary_ko", ""),
-                  "classic": {"kind": kind, "key": key, "work": w[0], "work_ko": w[1]}}
+                  "classic": {"kind": kind, "key": key, "work": w[0], "work_ko": w[1]},
+                  # 편집 기준: 장면 사이 전환(매번 다른 종류)+효과음, 끝 화면 1.8초 유지, 최종 음량 -15 LUFS, 편집노트
+                  "edit": {"transitions": True, "xfade": 0.4, "tail": 1.8, "loudness": -15.0, "notes": True}}
         topic_key = f"classic-{kind}-{key}"
         script = normalize_script(script, topic_key, s.script.chars_per_second, set(sources))
         from .writing.script_writer import ensure_cta

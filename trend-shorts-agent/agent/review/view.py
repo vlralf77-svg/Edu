@@ -49,6 +49,8 @@ def render_review(settings, box=None) -> None:
                     k = f"{script.id}-{sc['idx']}"
                     txt = st.text_area(f"장면 {sc['idx']} · [{sc['on_screen_text']}]", sc["narration"], key=f"n-{k}",
                                        height=70)
+                    if sc.get("visual_reason"):   # 이 화면이 문장을 무엇으로 보여 주는지 (명화·고전 영화)
+                        st.caption(f"🖼 {sc['visual_reason']}")
                     with st.expander(f"🖼 장면 {sc['idx']} 화면 바꾸기 — 🎞 {sc.get('visual_query', '')[:40]}"
                                      + (f" · 👤 {sc['visual_subject']}" if sc.get("visual_subject") else "")
                                      + (" · 📎 내 이미지" if sc.get("user_image") else "")):

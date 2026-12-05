@@ -113,6 +113,61 @@ def concat_videos(parts: list[Path], out: Path) -> None:
     run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)])
 
 
+# 장면 사이 전환: 매번 다른 종류 (같은 것이 이어지지 않게), 5종 이상 섞임
+SCENE_TRANSITIONS = ["fade", "slideleft", "circleopen", "wiperight", "dissolve", "slideup", "radial", "smoothleft",
+                     "hblur", "fadeblack"]
+
+
+def pick_transitions(n: int, seed: int = 0) -> list[str]:
+    """n 개 전환 종류: 이웃끼리 겹치지 않고, 가능한 한 다양하게 (n≥5 면 5종 이상)."""
+    import random as _r
+    rng = _r.Random(seed)
+    pool, out = [], []
+    for _ in range(n):
+        if not pool:
+            pool = SCENE_TRANSITIONS[:]
+            rng.shuffle(pool)
+        t = pool.pop()
+        if out and t == out[-1] and pool:
+            pool.insert(0, t)
+            t = pool.pop()
+        out.append(t)
+    return out
+
+
+def xfade_concat(clips: list[Path], lengths: list[float], transitions: list[str], d: float, out: Path,
+                 fps: int = 30) -> list[float]:
+    """장면 클립을 전환 효과로 잇는다. clips[1:] 은 d 초 더 길게 만들어 두면 전체 길이·음성 싱크가 그대로 유지된다.
+    전환은 다음 장면 음성이 시작하기 d 초 전에 시작해 음성 시작 순간에 끝난다. 전환 시작 시각 목록 반환."""
+    inputs, fc = [], []
+    for i, c in enumerate(clips):
+        inputs += ["-i", str(c)]
+        fc.append(f"[{i}:v]fps={fps},settb=AVTB,format=yuv420p[c{i}]")
+    last, acc, times = "c0", lengths[0], []
+    for i in range(1, len(clips)):
+        off = acc - d
+        times.append(round(off, 3))
+        fc.append(f"[{last}][c{i}]xfade=transition={transitions[i - 1]}:duration={d}:offset={off:.3f}[x{i}]")
+        last, acc = f"x{i}", acc + lengths[i] - d
+    fc.append(f"[{last}]null[v]")
+    run_ffmpeg([*inputs, "-filter_complex", ";".join(fc), "-map", "[v]", "-an", "-r", str(fps), "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "18", str(out)])
+    return times
+
+
+def measure_loudness(path: Path) -> dict:
+    """통합 음량(LUFS)·최대 실제 피크(dBTP) — 들은 것이 아니라 잰 값."""
+    from ..tools import run_text, tool
+    proc = run_text([tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
+                     "-af", "ebur128=peak=true", "-f", "null", "-"])
+    err = proc.stderr or ""
+    tail = err[err.rfind("Summary:"):] if "Summary:" in err else err
+    i = re.search(r"I:\s+(-?[\d.]+) LUFS", tail)
+    p = re.search(r"Peak:\s+(-?[\d.]+|-inf) dBFS", tail)
+    return {"lufs": float(i.group(1)) if i else None,
+            "true_peak_db": float(p.group(1)) if p and p.group(1) != "-inf" else None}
+
+
 def filter_path(p: Path) -> str:
     """ffmpeg 필터 인자용 경로 (Windows 드라이브 문자 C: 의 콜론·역슬래시 이스케이프)."""
     return Path(p).resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
@@ -221,7 +276,7 @@ def add_sfx(mix_path: Path, times: list[float], kind: str, gain_db: float = -10)
 # ---------------------------------------------------------------- 최종
 def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None, fonts_dir: Path | None,
              fps: int = 30, progress_bar: bool = False, size: tuple[int, int] = (1080, 1920),
-             bar_color: str = "0xFFD400", bar_h: int = 14) -> None:
+             bar_color: str = "0xFFD400", bar_h: int = 14, loudness: float = -14.0) -> None:
     vf = "null"
     if ass is not None:
         vf = f"ass='{filter_path(ass)}'" + (f":fontsdir='{filter_path(fonts_dir)}'" if fonts_dir else "")
@@ -230,7 +285,7 @@ def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None
         video_fc = (f"[0:v]{vf}[v0];color=c={bar_color}:s={size[0]}x{bar_h}:r={fps}[bar];"
                     f"[v0][bar]overlay=x='-W+W*t/{max(total, 0.1):.3f}':y=H-{bar_h}:shortest=1,format=yuv420p[v]")
     run_ffmpeg(["-i", str(video), "-i", str(audio), "-filter_complex",
-                f"{video_fc};[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample={SR}[a]",
+                f"{video_fc};[1:a]loudnorm=I={loudness}:TP=-1.5:LRA=11,aresample={SR}[a]",
                 "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-r", str(fps),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(out)])

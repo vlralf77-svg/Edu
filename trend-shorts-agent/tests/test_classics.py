@@ -25,7 +25,7 @@ def _painting() -> bytes:
 @pytest.fixture(scope="module")
 def film_bytes(tmp_path_factory):
     p = tmp_path_factory.mktemp("f") / "film.webm"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=16:duration=40",
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=16:duration=120",
                     "-g", "32", "-c:v", "libvpx", "-b:v", "200k", str(p)], check=True)
     return p.read_bytes()
 
@@ -71,7 +71,8 @@ class PlanLLM(FakeLLM):
                     "hashtags": ["名画", "#美術"], "scenes": [
                         {"idx": i, "narration": f"これは{i}番目の場面の説明です。糸杉と月が描かれています。",
                          "on_screen_text": f"場面{i}", "focus_x": .2, "focus_y": .15, "zoom": 2.2,
-                         "position": i / 5} for i in range(1, 5)]}
+                         "position": (0.9 if i == 1 else i / 6), "visual_reason": f"장면{i}: 그림이 문장을 보여 줌"}
+                        for i in range(1, 5)]}
             return data, LLMResult(text=json.dumps(data))
         return super().complete_json(prompt, **kw)
 
@@ -128,7 +129,13 @@ def test_make_film_highlight_and_produce(settings, monkeypatch, film_bytes):
                        wiki=WikiClient(httpx.Client(transport=wiki_transport(film_bytes))))
     j = session_scope(settings.db_url).get(Script, res["script_id"]).json
     starts = [sc["fixed_visual"]["clip_start"] for sc in j["scenes"]]
-    assert starts == sorted(starts) and starts[0] >= 1
+    assert starts[0] > starts[1] and starts[1:] == sorted(starts[1:])     # 훅은 가장 강렬한 장면(뒤쪽), 본문은 순서대로
+    intro = j["scenes"][0]["fixed_visual"]
+    assert len(intro["shots"]) >= 3 and len(set(intro["inner_transitions"])) >= 3   # 인트로: 짧은 샷 + 전환 3종
+    body = j["scenes"][1]["fixed_visual"]
+    assert set(body["inner_transitions"]) <= {"cut"}                       # 본문 샷 사이는 컷
+    assert all(sc["visual_reason"] for sc in j["scenes"])
+    assert j["edit"]["transitions"] and j["edit"]["loudness"] == -15.0
     assert all(sc["fixed_visual"]["kind"] == "video" for sc in j["scenes"])
     assert (settings.data_dir / "classics" / "films" / "trip_moon.webm").exists()     # 다음엔 다시 안 받음
     prod = produce(res["script_id"], settings=settings)
@@ -137,3 +144,60 @@ def test_make_film_highlight_and_produce(settings, monkeypatch, film_bytes):
     meta = json.loads((Path(prod.video_path).parent / "meta.json").read_text(encoding="utf-8"))
     assert "Georges Méliès" in meta["description"] and "Wikimedia Commons" in meta["description"]
     assert meta["language"] == "ja"
+    notes = (Path(prod.video_path).parent / "편집노트.md").read_text(encoding="utf-8")
+    assert "## 장면표" in notes and "## 자막표" in notes and "장면2: 그림이 문장을 보여 줌" in notes
+    assert "두 장면에 걸친 자막: 0개" in notes and "같은 전환이 연달아 나온 곳: 0개" in notes
+    assert "인트로(첫 5초) 전환: " in notes and "LUFS" in notes
+    import re as _re
+    lufs = float(_re.search(r"최종 음량: (-?[\d.]+) LUFS", notes).group(1))
+    assert -17 <= lufs <= -13
+
+
+def test_transitions_vary_and_never_repeat():
+    from agent.production.composer import pick_transitions
+    t = pick_transitions(12, seed=3)
+    assert all(a != b for a, b in zip(t, t[1:])) and len(set(t[:5])) == 5
+
+
+def test_subtitles_stay_in_scene_and_no_fragment_screens():
+    from agent.production.subtitles import build_cues
+    from agent.production.tts.base import Word
+    ws = [Word(x, i * .4, i * .4 + .4) for i, x in enumerate(
+        ["月に", "ロケットが", "刺さりま", "した。", "1902年の", "映画です。"])]
+    cues = build_cues(ws, 14, breaks=[1.6])
+    assert [c.text for c in cues] == ["月にロケットが刺さりました。", "1902年の映画です。"]    # 'した。' 단독 화면 없음
+    assert all(not (c.start < 1.6 < c.end) for c in cues)                                       # 장면에 걸치지 않음
+
+
+@pytest.mark.slow
+def test_xfade_keeps_total_length_and_sync(tmp_path):
+    from agent.production.composer import probe, xfade_concat
+    clips = []
+    for i, L in enumerate([2.0, 3.4, 2.4]):
+        p = tmp_path / f"c{i}.mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"color=c={['red', 'green', 'blue'][i]}:s=320x240:r=30:d={L}", "-pix_fmt", "yuv420p", str(p)],
+                       check=True)
+        clips.append(p)
+    out = tmp_path / "o.mp4"
+    times = xfade_concat(clips, [2.0, 3.4, 2.4], ["fade", "slideleft"], 0.4, out)
+    assert times == [1.6, 4.6]                       # 다음 장면 음성 시작(2.0, 5.0) 0.4초 전에 전환 시작
+    assert abs(probe(out)["duration"] - 7.0) < 0.1   # 전체 길이 = 원래 장면 길이 합 (음성과 싱크)
+
+
+def test_edit_notes_contrast_values():
+    from agent.production.edit_notes import contrast, text_contrasts, tone_mismatches
+    assert contrast((255, 255, 255), (0, 0, 0)) == 21.0
+    assert all(v >= 4.5 for _, v in text_contrasts("frame"))
+    assert tone_mismatches([{"narration": "1902年の映画です。月に刺さった。"}], "ja") == ["月に刺さった。"]
+    assert tone_mismatches([{"narration": "달에 박혀요. 1902년 영화다."}], "ko") == ["1902년 영화다."]
+
+
+def test_plan_shots_intro_and_film_end():
+    from agent.classics import plan_shots
+    intro = plan_shots(24, 5.4, [], 120, intro=True)
+    assert len(intro) == 4 and all(b[0] >= a[0] + a[1] for a, b in zip(intro, intro[1:]))   # 겹치지 않고 건너뜀
+    near_end = plan_shots(36, 5.4, [], 40, intro=True)
+    assert len({s for s, _ in near_end}) == len(near_end)                                   # 같은 샷 반복 없음
+    assert abs(sum(L for _, L in near_end) - 5.4) < 0.01                                    # 장면 길이는 그대로
+    assert plan_shots(10, 8, [16, 22, 30], 120) == [(10, 2.667), (16, 2.667), (22, 2.667)]  # 장면 전환점에서 샷 시작

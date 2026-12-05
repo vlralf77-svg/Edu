@@ -154,17 +154,20 @@ if page == PAGES[0]:
     cl1, cl2 = st.columns(2)
     clang = st.radio("해설 언어", ["ja", "ko"], horizontal=True, key="cl_lang",
                      format_func={"ja": "🇯🇵 일본어", "ko": "🇰🇷 한국어"}.get)
+    creview = st.checkbox("렌더 전에 대본·장면 확인하기 (✅ 후보 검토에서 승인 후 제작)", key="cl_review",
+                          help="편집 기준의 '렌더 전 승인' 단계. 끄면 바로 영상까지 만듭니다")
+    rv = ["--review"] if creview else []
     art = cl1.selectbox("🎨 명화", [""] + list(ARTWORKS), key="cl_art",
                         format_func=lambda k: "🎲 추천 (아직 안 만든 그림)" if not k else clabel("art", k))
     if cl1.button("🎨 명화 하이라이트 만들기", use_container_width=True):
-        start_job("classic", ["classic", "art", "--lang", clang, *(["--work", art] if art else [])])
+        start_job("classic", ["classic", "art", "--lang", clang, *rv, *(["--work", art] if art else [])])
     film = cl2.selectbox("🎬 고전 영화", [""] + list(FILMS), key="cl_film",
                          format_func=lambda k: "🎲 추천 (아직 안 만든 영화)" if not k else
                          clabel("film", k) + (" ⚠️" if FILMS[k][-1] else ""))
     if film and FILMS[film][-1]:
         cl2.caption(f"⚠️ {FILMS[film][-1]} — 해당 지역 시청자에게 저작권 신고가 들어올 수 있어요")
     if cl2.button("🎬 고전 영화 하이라이트 만들기", use_container_width=True):
-        start_job("classic", ["classic", "film", "--lang", clang, *(["--work", film] if film else [])])
+        start_job("classic", ["classic", "film", "--lang", clang, *rv, *(["--work", film] if film else [])])
 
     st.subheader("📊 엑셀로 만들기")
     st.caption("한 줄 = 영상 하나. 대본을 적으면 그 문장 그대로 읽고(장면 화면만 AI 가 정함), 대본 없이 기사 링크만 적으면 "
@@ -256,6 +259,10 @@ elif page == PAGES[2]:
                         st.text_input("제목 (복사해서 업로드에 사용)", m.get("title", ""), key=f"t{prod.id}")
                         st.text_area("설명란 (출처·크레딧 포함)", m.get("description", ""), height=220, key=f"d{prod.id}")
                     st.caption(f"길이 {prod.duration:.0f}초")
+                    notes = vp.parent / "편집노트.md"
+                    if notes.exists():   # 🎬 명화·고전 영화: 장면표·자막표·검수 결과·확인할 시간
+                        with st.expander("📋 편집노트 (검수 결과·확인할 시간)"):
+                            st.markdown(notes.read_text(encoding="utf-8"))
                     ap = m.get("article_photos")
                     if ap:
                         if ap.get("used"):

@@ -91,15 +91,15 @@ def synthesize_scenes(ctx, scenes: list[dict], out_dir: Path, tts=None) -> list[
     return results
 
 
-def build_narration(results: list[TTSResult], out: Path) -> tuple[list[float], list[float], list[Word], float]:
-    """장면 음성을 이어 붙이고 장면 시작/길이, 전체 단어 타임라인을 돌려준다."""
+def build_narration(results: list[TTSResult], out: Path, tail: float = TAIL) -> tuple[list[float], list[float], list[Word], float]:
+    """장면 음성을 이어 붙이고 장면 시작/길이, 전체 단어 타임라인을 돌려준다. tail: 마지막 말 뒤 유지 시간."""
     chunks, starts, durs, words = [], [], [], []
     t = 0.0
     for i, r in enumerate(results):
         audio, sr = sf.read(str(r.audio_path), dtype="float32")
         if audio.ndim > 1:
             audio = audio.mean(axis=1)
-        pad = TAIL if i == len(results) - 1 else SCENE_GAP
+        pad = tail if i == len(results) - 1 else SCENE_GAP
         seg = np.concatenate([audio, np.zeros(int(pad * sr), dtype=np.float32)])
         starts.append(t)
         durs.append(len(seg) / sr)
@@ -276,7 +276,9 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         # 1) TTS
         results = synthesize_scenes(ctx, scenes, work, tts)
         narration = work / "narration.wav"
-        starts, durs, words, total = build_narration(results, narration)
+        ed = script.get("edit") or {}   # 🎬 고전 영화·명화: 편집 기준 (전환·끝 화면 유지·음량·편집노트)
+        starts, durs, words, total = build_narration(results, narration, tail=float(ed.get("tail", TAIL)))
+        xd = float(ed.get("xfade", 0.4)) if ed.get("transitions") and len(scenes) > 1 else 0.0
         # 2) 비주얼 + 상단 타이틀
         visuals, clips = [], []
         lang = s.script.language
@@ -309,15 +311,23 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
                 else:
                     cta_overlay(ov, s.script.cta_style, p.font_path, lang=lang)
             clip = work / f"clip_{sc['idx']:02d}.mp4"
-            composer.render_scene(Path(vis["path"]), ov, dur, clip, sc["idx"], size, p.fps, kind=vis["kind"],
+            dur_r = dur + (xd if sc is not scenes[0] else 0)   # 전환으로 겹치는 만큼 더 길게
+            composer.render_scene(Path(vis["path"]), ov, dur_r, clip, sc["idx"], size, p.fps, kind=vis["kind"],
                                   style=p.style, cartoonize=p.style == "cartoon" and not vis.get("cartoon_native")
                                   and vis.get("kind") != "card", top=top)
             clips.append(clip)
         video_only = work / "video_only.mp4"
-        composer.concat_videos(clips, video_only)
-        # 3) 자막
+        transitions, trans_times = [], []
+        if xd:
+            transitions = composer.pick_transitions(len(clips) - 1, seed=script_row.id)
+            trans_times = composer.xfade_concat(clips, [d + (xd if i else 0) for i, d in enumerate(durs)],
+                                                transitions, xd, video_only, p.fps)
+        else:
+            composer.concat_videos(clips, video_only)
+        # 3) 자막 (한 덩어리가 두 장면에 걸치지 않게)
         from .subtitles import STYLE_SUB
-        cues = build_cues(words, min(p.subtitle_max_chars, STYLE_SUB.get(p.style, STYLE_SUB["classic"])[0]))
+        cues = build_cues(words, min(p.subtitle_max_chars, STYLE_SUB.get(p.style, STYLE_SUB["classic"])[0]),
+                          breaks=starts[1:])
         write_srt(cues, out_dir / "subtitles.srt")
         ass = None
         if p.burn_subtitles:
@@ -333,7 +343,11 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         segs = composer.speech_segments([(w.start, w.end) for w in words])
         mix = work / "mix.wav"
         mix_info = composer.mix_audio(narration, bgm_path, segs, mix, total, volume, s.bgm.ducking_db)
-        if p.style in ("dynamic", "cartoon"):  # 장면 전환 효과음: 축구 '휙', 만화 '뽁'
+        sfx_times = []
+        if xd:  # 전환마다 '휙'(음 없는 바람 소리) — 정점이 전환 한가운데보다 1프레임 뒤
+            sfx_times = [round(t + xd / 2 + 1 / p.fps - 0.025, 3) for t in trans_times]
+            composer.add_sfx(mix, sfx_times, "whoosh", gain_db=-14)
+        elif p.style in ("dynamic", "cartoon"):  # 장면 전환 효과음: 축구 '휙', 만화 '뽁'
             composer.add_sfx(mix, starts[1:], "whoosh" if p.style == "dynamic" else "pop")
         # 5) 최종 합성
         final = out_dir / "final.mp4"
@@ -341,7 +355,7 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         composer.finalize(video_only, mix, final, total, ass, font_file.parent, p.fps,
                           progress_bar=p.style in ("dynamic", "frame"), size=size,
                           bar_color="0xE8323C" if p.style == "frame" else "0xFFD400",
-                          bar_h=10 if p.style == "frame" else 14)
+                          bar_h=10 if p.style == "frame" else 14, loudness=float(ed.get("loudness", -14.0)))
         preview_only = any(v.get("preview_only") for v in visuals)
         # 저작권 미확인 기사 사진이 들어가도 화면 배너는 넣지 않음 (업로드만 막음: meta.preview_only)
         # 6) 메타
@@ -375,6 +389,13 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         errs = composer.validate(info, s.script.max_seconds, size)
         if errs:
             raise RuntimeError("산출물 검증 실패: " + "; ".join(errs))
+        if ed.get("notes"):
+            from .edit_notes import write_notes
+            try:
+                write_notes(out_dir, script, scenes, visuals, starts, durs, cues, transitions, trans_times, sfx_times,
+                            bgm_meta, composer.measure_loudness(final), info, p, ed)
+            except Exception as e:  # noqa: BLE001  (노트 실패로 영상이 실패하지 않게)
+                log.warning("편집노트 작성 실패: %s", e)
         prod.status, prod.video_path, prod.duration = "produced", str(final), info["duration"]
         script_row.approval_status = "produced"
         log.info("제작 완료: %s (%.1fs) → %s", script.get("title"), info["duration"], final)
