@@ -198,25 +198,39 @@ if page == PAGES[0]:
     st.caption("일본이 뛴 명경기를 골 순서대로 다시 보여 줍니다. Wikimedia Commons 에서 **그 경기에서 찍힌 실제 사진·영상**"
                "(자유 라이선스)을 자동으로 찾아 넣고, 사진·영상이 모자란 경기는 건너뜁니다 — 사진 없는 영상은 만들지 않아요. "
                "영상이 있으면 영상을 먼저 씁니다 (원래 소리 대신 해설 + 직접 만든 음악). 촬영자·라이선스는 화면과 설명란에 자동 표기.")
-    from agent.football import MATCHES, cached_media, enough, made_matches
+    from agent.football import all_matches, cached_media, enough, made_matches
     fmade = made_matches(settings)
-    rows = []
-    for k, m in MATCHES.items():
+    FM = all_matches(settings)
+
+    def _fb_count(k):
         md = cached_media(settings, k)
-        rows.append({"경기": m["ko"], "날짜": m["date"],
-                     "사진": len(md["photos"]) if md else "?", "영상": len(md["videos"]) if md else "?",
-                     "만들 수 있음": ("✅" if enough(md, settings) else "❌") if md else "아직 안 찾음 (또는 접속 실패 → 다시 찾기)",
-                     "만듦": "✅" if k in fmade else ""})
-    with st.expander(f"경기 목록 ({len(MATCHES)}경기) · 실제 사진·영상 수"):
+        if md:
+            return md, False
+        if FM[k].get("auto") or FM[k].get("files") is not None:      # Commons 경기 분류의 파일 수 (대략)
+            return {"photos": [None] * int(FM[k].get("files") or 0), "videos": []}, True
+        return None, False
+    rows, okeys = [], []
+    for k, m in sorted(FM.items(), key=lambda x: x[1]["date"], reverse=True):
+        md, approx = _fb_count(k)
+        ok = bool(md) and enough(md, settings)
+        if ok:
+            okeys.append(k)
+        rows.append({"경기": m["ko"], "날짜": m["date"], "대회": m.get("comp", ""),
+                     "사진": (f"약 {len(md['photos'])}" if approx else len(md["photos"])) if md else "?",
+                     "영상": len(md["videos"]) if md else "?",
+                     "만들 수 있음": ("✅" if ok else "❌") if md else "아직 안 찾음 (또는 접속 실패 → 다시 찾기)",
+                     "골 기록": "✅" if m.get("goals") else "", "만듦": "✅" if k in fmade else ""})
+    with st.expander(f"경기 목록 ({len(FM)}경기 · 만들 수 있음 {len(okeys)}) · 실제 사진·영상 수"):
         st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.caption("Commons 에서 찾은 경기는 사진 수가 대략값이에요 (선발 명단 그림 등이 섞여 있을 수 있음). "
+                   "만들 때 실제 사진만 다시 세고, 모자라면 다음 경기로 넘어갑니다.")
     fb1, fb2 = st.columns(2)
     if fb1.button("📷 사진·영상 있는 경기 찾기", use_container_width=True,
                   help="경기마다 Commons 에서 사진·영상 수를 셉니다. 요청 제한을 피하려고 천천히 찾아서 10~20분 걸려요"):
         start_job("football-scan", ["football-scan", "--refresh"])
-    okeys = [k for k in MATCHES if enough(cached_media(settings, k), settings)]
     fpick = fb2.selectbox("경기", [""] + okeys, key="fb_match",
                           format_func=lambda k: "🎲 자동 (사진·영상 있는 안 만든 경기)" if not k else
-                          MATCHES[k]["ko"] + (" ✅ 만듦" if k in fmade else ""))
+                          FM[k]["ko"] + (" ✅ 만듦" if k in fmade else ""))
     freview = st.checkbox("렌더 전에 대본 확인하기", key="fb_review")
     if st.button("⚽ 일본 경기 복기 쇼츠 만들기", use_container_width=True, type="primary"):
         start_job("football", ["football", *(["--match", fpick] if fpick else []),

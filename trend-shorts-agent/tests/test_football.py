@@ -18,6 +18,7 @@ from .conftest import FakeLLM
 @pytest.fixture(autouse=True)
 def no_wait(monkeypatch):
     monkeypatch.setattr(F, "API_INTERVAL", 0)
+    monkeypatch.setattr(F, "DL_INTERVAL", 0)
 
 
 def _photo(color=(40, 120, 60)) -> bytes:
@@ -208,3 +209,41 @@ def test_photos_in_shot_order():
     assert [F.shot_time(x) for x in its[:2]] == ["22:50", "22:04"]
     order = sorted(its, key=F.shot_order)
     assert order[0]["title"].endswith("22-04-41 B.jpg") and order[2]["title"].endswith(" 9.jpg")
+
+
+def test_parse_match_categories():
+    P = F.parse_match_category
+    assert P("Category:2018 FIFA World Cup Match 54, Belgium v Japan")["opp"] == "Belgium"
+    assert P("Category:2022 FIFA World Cup Match Croatia v Japan")["opp"] == "Croatia"
+    q = P("Category:Iran v Japan, 28 January 2019")
+    assert q["opp"] == "Iran" and q["date"] == "2019-01-28"
+    w = P("Category:FIFA Women's World Cup 2019 - Netherlands vs Japan")
+    assert w["women"] and w["comp"] == "FIFA Women's World Cup 2019"
+    assert P("Category:United States men's national team vs. Japan (September 9, 2025)")["date"] == "2025-09-09"
+    for other in ["Category:2023 FIBA World Cup Japan vs Germany", "Category:2019 Rugby World Cup Japan vs Russia",
+                  "Category:Spain U19 v Japan U19, 6 September 2019", "Category:Honda WR-V (Japan)",
+                  "Category:China national baseball team vs. Japan national baseball team (March 9, 2023)"]:
+        assert P(other) is None, other
+
+
+def test_discover_adds_matches_and_merges_named(settings):
+    def handler(req):
+        q = dict(req.url.params)
+        if q.get("list") == "search":
+            return httpx.Response(200, json={"query": {"search": [
+                {"title": "Category:Qatar v Japan, 1 February 2019"}, {"title": BEL_CAT},
+                {"title": "Category:2023 FIBA World Cup Japan vs Germany"}]}})
+        if q.get("prop") == "categoryinfo":
+            return httpx.Response(200, json={"query": {"pages": {
+                "1": {"title": "Category:Qatar v Japan, 1 February 2019", "categoryinfo": {"files": 155}},
+                "2": {"title": BEL_CAT, "categoryinfo": {"files": 36}}}}})
+        raise AssertionError(str(req.url))
+    wiki = WikiClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    d = F.discover(settings, wiki)
+    assert len(d) == 2                                                     # FIBA(농구)는 빠짐
+    allm = F.all_matches(settings)
+    assert allm["bel2018"]["category"] == BEL_CAT and allm["bel2018"]["goals"]   # 벨기에전은 명경기 목록과 합쳐짐
+    auto = [k for k, m in allm.items() if m.get("auto")]
+    assert len(auto) == 1 and allm[auto[0]]["files"] == 155 and allm[auto[0]]["date"] == "2019-02-01"
+    rows = F.scan(settings, wiki, keys=auto)
+    assert rows[0]["ok"] and rows[0]["approx"]

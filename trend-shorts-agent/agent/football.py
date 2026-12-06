@@ -203,8 +203,8 @@ def _parse(p: dict, from_category: bool, m: dict) -> dict | None:
         return None
     mime = info.get("mime", "")
     video = mime.startswith("video/") or title.lower().endswith((".webm", ".ogv", ".mpg", ".mpeg"))
-    if not (video or mime.startswith("image/") or re.search(r"\.(jpe?g|png|tiff?)$", title, re.I)):
-        return None
+    if not (video or re.search(r"\.(jpe?g|tiff?|webp)$", title, re.I)):
+        return None         # png·gif·svg 는 대부분 선발 명단·도표 그림 (실제 사진 아님)
     desc = _strip_html(meta.get("ImageDescription", {}).get("value", ""))[:300]
     when = _strip_html(meta.get("DateTimeOriginal", {}).get("value", ""))[:40]
     cats = meta.get("Categories", {}).get("value", "")
@@ -214,7 +214,7 @@ def _parse(p: dict, from_category: bool, m: dict) -> dict | None:
     w, h = int(info.get("width") or 0), int(info.get("height") or 0)
     if not video and w and min(w, h) < 500:
         return None
-    url = info.get("thumburl") or info["url"]
+    url = thumb_url(info["url"], w) if not video else info["url"]
     if video:
         derivs = [d for d in info.get("derivatives", []) if "video/" in d.get("type", "")
                   and 360 <= int(d.get("height") or 0) <= 720]
@@ -226,6 +226,19 @@ def _parse(p: dict, from_category: bool, m: dict) -> dict | None:
             "source": "wikimedia_commons", "title": title, "desc": desc or title.removeprefix("File:"),
             "date": when, "duration": float(info.get("duration") or 0), "size": int(info.get("size") or 0),
             "score": score}
+
+
+THUMB_WIDTHS = (1920, 1280, 960, 500)   # Wikimedia 표준 썸네일 크기 (원본·비표준 크기는 429 로 막히기 쉬움)
+
+
+def thumb_url(orig: str, width: int) -> str:
+    """원본 주소 → 표준 크기 썸네일 주소 (원본보다 작은 가장 큰 표준 크기)."""
+    mt = re.match(r"https://upload\.wikimedia\.org/wikipedia/commons/([0-9a-f])/([0-9a-f]{2})/([^?]+)", orig)
+    if not mt:
+        return orig
+    tw = next((x for x in THUMB_WIDTHS if not width or x < width), THUMB_WIDTHS[-1])
+    a, ab, name = mt.groups()
+    return f"https://thumb.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{tw}px-{name}"
 
 
 def find_media(wiki, m: dict) -> dict:
@@ -244,8 +257,8 @@ def find_media(wiki, m: dict) -> dict:
     year = m["date"][:4]
     queries = [f"Japan {m['opp'][0]} {year}", f"{m['opp'][0]} Japan {m['date']}"]
     # 1) 경기 분류 (Commons 는 경기마다 'Category:Belgium v Japan (2018 FIFA World Cup)' 같은 분류가 있는 경우가 많음)
-    cats = []
-    for q in queries[:1]:
+    cats = [m["category"]] if m.get("category") else []
+    for q in ([] if cats else queries[:1]):
         try:
             hits = api(list="search", srnamespace=14, srsearch=q, srlimit=20).get("query", {}).get("search", [])
         except Exception as e:  # noqa: BLE001
@@ -266,7 +279,7 @@ def find_media(wiki, m: dict) -> dict:
                 if it and (key == "vi") == (it["kind"] == "video"):
                     found.setdefault(it["title"], it)
     # 2) 파일 검색 (분류가 없거나 모자랄 때) — 두 팀 + 날짜(연도)가 설명에 있어야 통과
-    for q in queries:
+    for q in ([] if m.get("category") else queries):   # 경기 분류가 확실하면 그 분류 안의 파일만
         for ftype, prop, key in (("bitmap", "imageinfo", "ii"), ("video", "videoinfo", "vi")):
             try:
                 pages = api(generator="search", gsrnamespace=6, gsrsearch=f"{q} filetype:{ftype}", gsrlimit=30,
@@ -327,7 +340,7 @@ def media_for(settings, wiki, key: str, refresh: bool = False) -> dict:
         age = (time.time() - time.mktime(time.strptime(old["checked"], "%Y-%m-%d"))) / 86400
         if age < settings.football.rescan_days:
             return old
-    res = find_media(wiki, MATCHES[key])
+    res = find_media(wiki, all_matches(settings)[key])
     if not res.get("complete", True) and not enough(res, settings):
         return res          # 일부 요청이 실패해서 모자란 결과는 저장하지 않음 (다음에 다시 찾음)
     p = media_dir(settings) / "media" / f"{key}.json"
@@ -350,20 +363,175 @@ def made_matches(settings) -> set[str]:
         return set()
 
 
+# ---------------------------------------------------------------- 경기 자동 발견 (Commons 경기 분류)
+# Commons 에는 'Category:2018 FIFA World Cup Match 54, Belgium v Japan', 'Category:Iran v Japan, 28 January 2019' 처럼
+# 경기마다 사진을 모아 둔 분류가 있다 → 일본 축구 경기 분류를 찾아 목록을 자동으로 늘린다 (월드컵·아시안컵·올림픽·나데시코…)
+DISCOVER_QUERIES = ['intitle:"v Japan"', 'intitle:"Japan v"', 'intitle:"vs Japan"', 'intitle:"Japan vs"',
+                    'intitle:"v. Japan"', 'intitle:"Japan v."']
+OTHER_SPORT = re.compile(r"rugby|basket|fiba|fivb|volley|goalball|baseball|hockey|iihf|judo|curling|handball|tennis|"
+                         r"fed cup|davis cup|futsal|beach soccer|paralymp|sevens|\bu-?\d{2}\b|cricket|softball|"
+                         r"water polo|\bicf\b|badminton|table tennis|wrestling|boxing|five nations|challenge cup|"
+                         r"collegiate|honda|series game|handball|all-star", re.I)
+FOOTBALL_CAT = re.compile(r"fifa (women's )?world cup|association football|asian cup|copa am[eé]rica|confederations cup|"
+                          r"football|olympics men's|olympics women's|tournament of nations|kirin|national team|friendly|"
+                          r"^[^,()]+ v\.? [^,()]+, \d{1,2} [a-z]+,? \d{4}$|^[^,()]+ vs\.? [^,()]+, \d{1,2} [a-z]+,? \d{4}$",
+                          re.I)
+_MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
+                                       "september", "october", "november", "december"], 1)}
+
+
+def parse_match_category(cat: str) -> dict | None:
+    """'Category:2018 FIFA World Cup Match 54, Belgium v Japan' → {opp: Belgium, date: 2018, comp: 2018 FIFA World Cup}."""
+    core = cat.removeprefix("Category:").strip()
+    if OTHER_SPORT.search(core) or not FOOTBALL_CAT.search(core):
+        return None
+    date = ""
+    mt = re.search(r"(\d{4})-(\d{2})-(\d{2})", core)
+    dot = re.search(r"\b(\d{4})\.(\d{1,2})\.(\d{1,2})\b", core)
+    md = re.search(r"(\d{1,2}) ([A-Za-z]+),? (\d{4})", core) or None
+    mu = re.search(r"([A-Za-z]+) (\d{1,2}), (\d{4})", core)
+    if mt:
+        date = mt.group(0)
+    elif dot:
+        date = f"{dot.group(1)}-{int(dot.group(2)):02d}-{int(dot.group(3)):02d}"
+    elif md and md.group(2).lower() in _MONTHS:
+        date = f"{md.group(3)}-{_MONTHS[md.group(2).lower()]:02d}-{int(md.group(1)):02d}"
+    elif mu and mu.group(1).lower() in _MONTHS:
+        date = f"{mu.group(3)}-{_MONTHS[mu.group(1).lower()]:02d}-{int(mu.group(2)):02d}"
+    else:
+        y = re.search(r"\b(19|20)\d{2}\b", core)
+        if not y:
+            return None
+        date = y.group(0)
+    teams, tseg = None, ""
+    for seg in re.split(r",\s*|\s+[-–—]\s+", core):
+        seg = re.sub(r"^.*\bMatch(?: \d+)?\s+", "", seg)          # '2022 FIFA World Cup Match Croatia v Japan'
+        mt2 = re.search(r"([A-Z][A-Za-z.'’ ]*?)\s+vs?\.?\s+([A-Z][A-Za-z.'’ ]*?)(?=\s+\d|\s+\(|$)", seg)
+        if mt2:
+            teams, tseg = [t.strip() for t in mt2.groups()], mt2.group(0)
+            break
+    if not teams:
+        return None
+    clean = [re.sub(r"(\s+(men's|women's|men|women))?(\s+national( football)? team)?$", "", t, flags=re.I).strip()
+             for t in teams]
+    if "Japan" not in clean:
+        return None
+    opp = next((t for t in clean if t != "Japan"), "")
+    if not opp:
+        return None
+    women = bool(re.search(r"\bwomen", core, re.I))
+    comp = core.replace(tseg, " ")
+    comp = re.sub(r"\(.*?\)|\d{4}-\d{2}-\d{2}|\d{4}\.\d{1,2}\.\d{1,2}|\d{1,2} [A-Za-z]+,? \d{4}", " ", comp)
+    comp = re.sub(r"\bMatch( \d+)?\b", " ", comp)
+    comp = re.sub(r"\s*[,–—-]\s*", " ", comp)
+    comp = re.sub(r"\s+", " ", comp).strip(" ,.-")
+    if re.fullmatch(r"(19|20)\d{2}", comp):
+        comp = ""
+    return {"opp": opp, "date": date, "comp": comp, "women": women}
+
+
+def _discover_path(settings) -> Path:
+    return media_dir(settings) / "discovered.json"
+
+
+def discovered(settings) -> dict:
+    p = _discover_path(settings)
+    return json.loads(p.read_text(encoding="utf-8")).get("matches", {}) if p.exists() else {}
+
+
+def discover(settings, wiki, refresh: bool = False) -> dict:
+    """Commons 의 일본 축구 경기 분류를 찾아 경기 목록에 더한다 (사진 수 포함). rescan_days 마다 다시."""
+    p = _discover_path(settings)
+    if p.exists() and not refresh:
+        old = json.loads(p.read_text(encoding="utf-8"))
+        age = (time.time() - time.mktime(time.strptime(old["checked"], "%Y-%m-%d"))) / 86400
+        if age < settings.football.rescan_days:
+            return old["matches"]
+    cats: dict[str, dict] = {}
+    ok = 0
+    for q in DISCOVER_QUERIES:
+        try:
+            hits = _api(wiki, list="search", srnamespace=14, srsearch=q, srlimit=200).get("query", {}).get("search", [])
+            ok += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("Commons 경기 분류 찾기 실패 %s: %s", q, e)
+            continue
+        for h in hits:
+            info = parse_match_category(h["title"])
+            if info:
+                cats[h["title"]] = info
+    if not ok:
+        raise RuntimeError("Wikimedia Commons 에 접속하지 못했습니다 — 잠시 뒤 다시 찾아 주세요")
+    titles = list(cats)
+    for i in range(0, len(titles), 50):     # 분류마다 파일 수 (한 번에 50개씩)
+        try:
+            pages = _api(wiki, prop="categoryinfo", titles="|".join(titles[i:i + 50])).get("query", {}).get("pages", {})
+        except Exception as e:  # noqa: BLE001
+            log.warning("분류 파일 수 확인 실패: %s", e)
+            continue
+        for pg in pages.values():
+            if pg.get("title") in cats:
+                cats[pg["title"]]["files"] = int(pg.get("categoryinfo", {}).get("files", 0))
+    out = {}
+    for cat, info in cats.items():
+        import hashlib
+        key = "c" + re.sub(r"[^a-z0-9]", "", (info["date"][:4] + info["opp"]).lower())[:14] + \
+            hashlib.sha1(cat.encode()).hexdigest()[:4]
+        wtag = "女子 " if info["women"] else ""
+        out[key] = {"ja": f"{wtag}日本 vs {info['opp']} ({info['date'][:4]})",
+                    "ko": f"{'여자 ' if info['women'] else ''}일본 vs {info['opp']} ({info['date'][:4]})",
+                    "date": info["date"], "comp": info["comp"] or "国際試合", "opp": [info["opp"]],
+                    "wiki_ja": f"{info['date'][:4]} {info['comp']} 日本 {info['opp']}".replace("  ", " "),
+                    "wiki_en": f"{info['opp']} v Japan {info['date'][:4]} {info['comp']}".strip(),
+                    "goals": [], "category": cat, "files": info.get("files", 0), "auto": True}
+    p.write_text(json.dumps({"checked": time.strftime("%Y-%m-%d"), "matches": out}, ensure_ascii=False, indent=1),
+                 encoding="utf-8")
+    return out
+
+
+def all_matches(settings) -> dict[str, dict]:
+    """직접 정리한 명경기(골 기록 포함) + Commons 에서 찾은 경기. 같은 경기는 명경기 쪽에 분류만 붙인다."""
+    out = {k: dict(v) for k, v in MATCHES.items()}
+    for k, d in discovered(settings).items():
+        same = next((c for c in out.values() if not c.get("auto") and c["date"][:4] == d["date"][:4]
+                     and any(_word(o, _norm(d["opp"][0])) for o in c["opp"])
+                     and bool(re.search("女子", c["ja"])) == d["ja"].startswith("女子")), None)
+        if same:
+            if int(d.get("files", 0)) >= int(same.get("files", -1)):   # 같은 경기 분류가 둘이면 사진 많은 쪽
+                same["category"], same["files"] = d["category"], int(d.get("files", 0))
+        else:
+            out[k] = d
+    return out
+
+
 def scan(settings, wiki=None, keys=None, refresh: bool = False) -> list[dict]:
-    """경기마다 실제 사진·영상 수 (화면의 '사진·영상 있는 경기 찾기')."""
+    """경기마다 실제 사진·영상 수 (화면의 '사진·영상 있는 경기 찾기').
+    Commons 경기 분류가 있는 경기는 분류의 파일 수(대략)로, 없는 명경기는 직접 검색해서 센다."""
     from .classics import WikiClient
     wiki = wiki or WikiClient()
     made = made_matches(settings)
+    err0 = ""
+    try:
+        discover(settings, wiki, refresh)
+    except Exception as e:  # noqa: BLE001
+        err0 = str(e)[:100]
+    allm = all_matches(settings)
     out = []
-    for k in keys or list(MATCHES):
-        try:
-            md = media_for(settings, wiki, k, refresh)
-            err = ""
-        except Exception as e:  # noqa: BLE001
-            md, err = {"photos": [], "videos": []}, str(e)[:100]
-        out.append({"key": k, "match": MATCHES[k]["ja"], "ko": MATCHES[k]["ko"], "photos": len(md["photos"]),
-                    "videos": len(md["videos"]), "ok": enough(md, settings), "made": k in made, "error": err})
+    for k in keys or list(allm):
+        m = allm[k]
+        md, err, approx = cached_media(settings, k), "", False
+        if m.get("auto") and not (md and refresh is False):
+            approx = True
+            n = int(m.get("files", 0))
+            md = {"photos": [None] * n, "videos": []}
+        else:
+            try:
+                md = media_for(settings, wiki, k, refresh)
+            except Exception as e:  # noqa: BLE001
+                md, err = {"photos": [], "videos": []}, str(e)[:100] or err0
+        out.append({"key": k, "match": m["ja"], "ko": m["ko"], "date": m["date"], "photos": len(md["photos"]),
+                    "videos": len(md["videos"]), "ok": enough(md, settings), "made": k in made, "error": err,
+                    "approx": approx, "auto": bool(m.get("auto"))})
     return out
 
 
@@ -371,8 +539,17 @@ def pick_match(settings, wiki, rng=None) -> tuple[str, dict]:
     """아직 안 만든 경기 중 실제 사진·영상이 충분한 경기 (없는 경기는 건너뜀)."""
     rng = rng or random
     made = made_matches(settings)
-    pool = [k for k in MATCHES if k not in made]
-    rng.shuffle(pool)
+    try:
+        discover(settings, wiki)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Commons 경기 분류 찾기 실패: %s", e)
+    allm = all_matches(settings)
+    # 골 기록이 있는 명경기 먼저, 그다음 Commons 에서 찾은 경기 중 사진 많은 순 (사진 수가 모자란 분류는 처음부터 뺌)
+    named = [k for k in MATCHES if k not in made]
+    rng.shuffle(named)
+    auto = sorted([k for k, m in allm.items() if m.get("auto") and k not in made
+                   and int(m.get("files", 0)) >= settings.football.min_photos], key=lambda k: -allm[k]["files"])
+    pool = named + auto
     skipped = []
     for k in pool:
         try:
@@ -382,8 +559,8 @@ def pick_match(settings, wiki, rng=None) -> tuple[str, dict]:
             continue
         if enough(md, settings):
             return k, md
-        skipped.append(MATCHES[k]["ko"])
-        log.info("실제 사진·영상이 모자라 건너뜀: %s (사진 %d · 영상 %d)", MATCHES[k]["ko"], len(md["photos"]),
+        skipped.append(allm[k]["ko"])
+        log.info("실제 사진·영상이 모자라 건너뜀: %s (사진 %d · 영상 %d)", allm[k]["ko"], len(md["photos"]),
                  len(md["videos"]))
     raise RuntimeError("실제 사진·영상이 있는 일본 경기를 더 찾지 못했습니다"
                        + (f" (건너뜀: {', '.join(skipped)})" if skipped else " (모두 만들었어요)"))
@@ -442,8 +619,33 @@ def _download(wiki, item: dict, cache: Path, max_mb: float) -> Path:
         wiki.download_resumable(item["url"], part, max_mb)
         part.replace(f)
     else:
-        wiki.download(item["url"], f, 40)
+        _polite_download(wiki, item["url"], f, 40)
     return f
+
+
+DL_INTERVAL = 1.2      # 사진 서버(upload/thumb.wikimedia.org)도 한꺼번에 받으면 429 로 막는다
+_last_dl = [0.0]
+
+
+def _polite_download(wiki, url: str, out: Path, max_mb: float, tries: int = 5) -> Path:
+    """간격을 두고 받고, 429·503 이면 기다렸다 다시."""
+    import httpx
+    for attempt in range(tries):
+        wait = DL_INTERVAL - (time.time() - _last_dl[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_dl[0] = time.time()
+        try:
+            return wiki.download(url, out, max_mb)
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            if code not in (429, 503) or attempt == tries - 1:
+                raise
+            ra = e.response.headers.get("retry-after", "")
+            sec = min(int(ra) if ra.isdigit() else 10 * (attempt + 1), 60) + 1
+            log.info("사진 서버가 잠시 기다리라고 함(%s) → %d초 뒤 다시", code, sec)
+            time.sleep(sec if DL_INTERVAL else 0)
+    raise RuntimeError("사진 받기 재시도 초과")
 
 
 def build_visuals(wiki, scenes: list[dict], items: list[dict], picks: list[int], lengths: list[float], work: Path,
@@ -571,15 +773,15 @@ def make_match(key: str = "", lang: str = "", settings=None, wiki=None, llm=None
     wiki = wiki or WikiClient()
     lang = lang or base.football.lang
     if key:
-        if key not in MATCHES:
+        if key not in all_matches(base):
             raise KeyError(f"목록에 없는 경기: {key}")
         media = media_for(base, wiki, key)
         if not enough(media, base):
-            raise RuntimeError(f"{MATCHES[key]['ko']}: 실제 사진·영상이 모자라 만들지 않습니다 "
+            raise RuntimeError(f"{all_matches(base)[key]['ko']}: 실제 사진·영상이 모자라 만들지 않습니다 "
                                f"(사진 {len(media['photos'])}장 · 영상 {len(media['videos'])}개)")
     else:
         key, media = pick_match(base, wiki, rng)
-    m = MATCHES[key]
+    m = all_matches(base)[key]
     items = media_list(media)
     name = next_batch(base, profile="japan" if lang == "ja" else "general", suffix="football")
     with RunContext(name, base, llm=llm) as ctx:
@@ -601,7 +803,7 @@ def make_match(key: str = "", lang: str = "", settings=None, wiki=None, llm=None
                           for i, it in enumerate(items))
         info = "\n\n".join(f"[위키백과 {p['lang']}: {p['title']}] {p['url']}\n{p['text']}" for p in pages)
         prompt = load_prompt("football_recap", match=m["ja"], comp=m["comp"], date=m["date"],
-                             goals="\n".join(f"- {g}" for g in m["goals"]), media=mlist, info=info,
+                             goals="\n".join(f"- {g}" for g in m["goals"]) or "- (정리된 기록 없음 — 위키백과에서 확인. 위키백과에 이 경기 내용이 없으면 사진·결과처럼 확실한 것만)", media=mlist, info=info,
                              language="일본어" if lang == "ja" else "한국어", chars=target,
                              min_chars=int(target * 0.85), max_chars=int(target * 1.08),
                              tone="です・ます調" if lang == "ja" else "해요체(~해요, ~이에요)")
