@@ -138,6 +138,36 @@ def anime_make(slug: str = typer.Argument(..., help="기획표 이름 (anime-pla
             typer.echo("  ✅ 후보 검토에서 확인·승인 후 제작하세요.")
 
 
+@app.command("football-scan")
+def football_scan(refresh: bool = typer.Option(False, "--refresh", help="저장된 결과 무시하고 다시 찾기")):
+    """⚽ 일본 경기마다 실제 사진·영상(Wikimedia Commons 자유 라이선스)이 몇 개 있는지 찾기"""
+    from .config import get_settings
+    from .football import scan
+    rows = scan(get_settings(), refresh=refresh)
+    for r in rows:
+        mark = "✅" if r["ok"] else "❌"
+        typer.echo(f"{mark} {r['key']:9s} 사진 {r['photos']:2d} · 영상 {r['videos']} {r['ko']}"
+                   + (" (만듦)" if r["made"] else "") + (f" ⚠️ {r['error']}" if r["error"] else ""))
+    typer.echo(f"만들 수 있는 경기: {sum(r['ok'] for r in rows)} / {len(rows)}")
+
+
+@app.command("football")
+def football(match: str = typer.Option("", "--match", help="경기 키 (비우면 자동: 사진·영상 있는 안 만든 경기)"),
+             lang: str = typer.Option("", "--lang", help="ja | ko (비우면 설정값)"),
+             review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로")):
+    """⚽ 일본 축구 명경기 복기 쇼츠 (실제 사진·영상이 있는 경기만)"""
+    from .football import make_match
+    from .pipeline import produce as _p
+    res = make_match(match, lang, produce_now=not review)
+    typer.echo(f"{res['match']} → 대본: {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초 · "
+               f"실제 영상 {res['videos']}장면 · 사진 {res['photos']}장면")
+    if res["approved"]:
+        p = _p(res["script_id"])
+        typer.echo(f"제작 {p.status}: {p.video_path or p.error}")
+    else:
+        typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요.")
+
+
 @app.command("classic-films")
 def classic_films(new: bool = typer.Option(False, "--new", help="🔄 다른 영화로 목록 바꾸기")):
     """🎬 지금 고전 영화 목록 보기 (--new: 다른 영화로 바꾸기)"""

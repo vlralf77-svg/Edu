@@ -269,7 +269,7 @@ class WikiClient:
         self.c = _Client(http)
         self.http = self.c.http
 
-    def page(self, lang: str, title: str) -> dict | None:
+    def page(self, lang: str, title: str, limit: int = 7000) -> dict | None:
         """문서 본문(일반 텍스트)·주소. 제목이 없으면 검색 첫 결과."""
         api = f"https://{lang}.wikipedia.org/w/api.php"
         for attempt in range(2):
@@ -281,7 +281,7 @@ class WikiClient:
                 if "missing" not in p and p.get("extract"):
                     return {"lang": lang, "title": p["title"], "url": p.get("fullurl") or
                             f"https://{lang}.wikipedia.org/wiki/{quote(p['title'])}",
-                            "text": p["extract"][:7000], "image": p.get("pageimage", "")}
+                            "text": p["extract"][:limit], "image": p.get("pageimage", "")}
             if attempt == 0:  # 제목이 다르면 검색
                 s = self.http.get(api, params={"action": "query", "format": "json", "list": "search",
                                                "srsearch": title, "srlimit": 1})

@@ -94,9 +94,14 @@ def daily_job(settings: Settings | None = None, run_fn=None, if_due: bool = Fals
             from .pipeline import next_batch
             errors = []
             for prof in settings.schedule.profiles or ["general"]:
-                name = run_date if prof == "general" else next_batch(settings, profile=prof)
+                if prof == "jpfootball":   # ⚽ 일본 경기 복기: 실제 사진·영상 있는 경기 1편
+                    from .football import daily as fn
+                    name = run_date
+                else:
+                    fn = run_fn
+                    name = run_date if prof == "general" else next_batch(settings, profile=prof)
                 try:
-                    _run_with_retry(run_fn, name, settings, sleep or time.sleep)
+                    _run_with_retry(fn, name, settings, sleep or time.sleep)
                 except Exception as e:  # noqa: BLE001  한 분야 실패가 다른 분야를 막지 않게
                     if len(settings.schedule.profiles or ["general"]) == 1:
                         raise

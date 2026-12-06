@@ -1,0 +1,172 @@
+"""⚽ 일본 축구 명경기 복기 — 실제 사진·영상이 있는 경기만, 자동으로."""
+import io
+import json
+import subprocess
+
+import httpx
+import pytest
+from PIL import Image
+
+from agent import football as F
+from agent.classics import WikiClient
+from agent.llm import LLMResult
+from agent.models import Script, session_scope
+
+from .conftest import FakeLLM
+
+
+def _photo(color=(40, 120, 60)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (1600, 1067), color).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+@pytest.fixture(scope="module")
+def match_video(tmp_path_factory):
+    p = tmp_path_factory.mktemp("v") / "m.webm"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=480x270:rate=15:duration=30",
+                    "-c:v", "libvpx", "-b:v", "150k", str(p)], check=True)
+    return p.read_bytes()
+
+
+def _file(title, kind="image", lic="CC BY 4.0", desc="", date="", cats=""):
+    info = {"url": f"https://upload.wikimedia.org/{abs(hash(title))}.{'webm' if kind == 'video' else 'jpg'}",
+            "descriptionurl": f"https://commons.wikimedia.org/wiki/{title}", "mime": f"{kind}/x", "width": 1600,
+            "height": 1067, "duration": 30 if kind == "video" else 0, "size": 1000,
+            "extmetadata": {"LicenseShortName": {"value": lic}, "Artist": {"value": "<a>Kremlin.ru</a>"},
+                            "ImageDescription": {"value": desc}, "DateTimeOriginal": {"value": date},
+                            "Categories": {"value": cats}}}
+    if kind == "video":
+        info["derivatives"] = [{"src": info["url"], "type": "video/webm", "height": 360}]
+    return {"title": title, "videoinfo" if kind == "video" else "imageinfo": [info]}
+
+
+BEL_CAT = "Category:Belgium v Japan (2018 FIFA World Cup)"
+
+
+def commons(video: bytes = b"", with_media=("bel2018",)):
+    """bel2018 만 사진·영상이 있음. 다른 경기는 관계없는 사진만."""
+    seen = []
+
+    def handler(req):
+        u, q = str(req.url), dict(req.url.params)
+        seen.append(q)
+        if "wikipedia.org/w/api.php" in u:
+            lang = req.url.host.split(".")[0]
+            text = ("大会の他の試合の説明。" * 300 + "ベルギー戦: 日本は原口元気と乾貴士のゴールで2点を先制したが、"
+                    "フェルトンゲン、フェライニ、シャドリのゴールで2-3で敗れた。") if lang == "ja" else "Belgium 3-2 Japan."
+            return httpx.Response(200, json={"query": {"pages": {"1": {
+                "title": q.get("titles", "X"), "fullurl": f"https://{lang}.wikipedia.org/wiki/X", "extract": text}}}})
+        if "commons.wikimedia.org" in u and q.get("list") == "search":
+            hits = [{"title": BEL_CAT}, {"title": "Category:Belgium v Japan (2002 FIFA World Cup)"}] \
+                if "Belgium" in q["srsearch"] and "bel2018" in with_media else []
+            return httpx.Response(200, json={"query": {"search": hits}})
+        if "commons.wikimedia.org" in u and q.get("generator") == "categorymembers":
+            assert q["gcmtitle"] == BEL_CAT
+            if q["prop"] == "videoinfo":
+                pages = [_file("File:Belgium - Japan 2018 highlights.webm", "video")]
+            else:
+                pages = [_file(f"File:Belgium-Japan 2018 ({i}).jpg", desc=f"Haraguchi goal celebration {i}")
+                         for i in range(4)]
+                pages += [_file("File:Japan logo.svg"), _file("File:NC photo.jpg", lic="CC BY-NC 2.0")]
+            return httpx.Response(200, json={"query": {"pages": {str(i): p for i, p in enumerate(pages)}}})
+        if "commons.wikimedia.org" in u and q.get("generator") == "search":
+            pages = [_file("File:Japan national football team 2014.jpg", desc="Japan team photo 2014"),   # 다른 경기
+                     _file("File:Poland fans.jpg", desc="Poland fans in Volgograd 2018")]                 # 일본 없음
+            return httpx.Response(200, json={"query": {"pages": {str(i): p for i, p in enumerate(pages)}}})
+        if u.endswith(".webm"):
+            return httpx.Response(200, content=video)
+        if u.endswith(".jpg"):
+            return httpx.Response(200, content=_photo())
+        raise AssertionError(u)
+    return WikiClient(httpx.Client(transport=httpx.MockTransport(handler))), seen
+
+
+class RecapLLM(FakeLLM):
+    def complete_json(self, prompt, **kw):
+        if "일본 축구 명경기" in prompt:
+            self.prompt = prompt
+            data = {"title": "ロストフの14秒", "title_ko": "로스토프의 14초", "summary_ko": "요약",
+                    "hashtags": ["#サッカー日本代表"], "scenes": [
+                        {"idx": i, "narration": f"{i}番目の場面です。日本は2点を先制しました。", "on_screen_text": f"場面{i}",
+                         "highlight": ["2点"], "media": [3, 3, 1, 99, 2, 0][i - 1], "focus_x": .4, "focus_y": .4,
+                         "zoom": 1.6, "visual_reason": "환호 사진"} for i in range(1, 7)]}
+            return data, LLMResult(text=json.dumps(data))
+        return super().complete_json(prompt, **kw)
+
+
+def test_only_this_match_photos():
+    m = F.MATCHES["bel2018"]
+    assert F.is_this_match("File:Belgium v Japan Rostov 2018-07-02.jpg", m)
+    assert not F.is_this_match("File:Japan v Belgium Saitama 2002.jpg", m)       # 같은 상대, 다른 대회
+    assert not F.is_this_match("File:Belgium v Brazil 2018.jpg", m)              # 일본 경기 아님
+    assert F.category_matches(BEL_CAT, m)
+    assert not F.category_matches("Category:Belgium v Japan (2002 FIFA World Cup)", m)
+    assert len(F.MATCHES) >= 15 and all(x["goals"] and x["opp"] and x["date"] for x in F.MATCHES.values())
+
+
+def test_scan_skips_matches_without_media(settings):
+    wiki, _ = commons()
+    rows = F.scan(settings, wiki, keys=["bel2018", "pol2018"])
+    bel, pol = rows
+    assert bel["ok"] and bel["photos"] == 4 and bel["videos"] == 1            # NC 라이선스·로고는 빠짐
+    assert not pol["ok"] and pol["photos"] == 0                                # 관계없는 사진은 안 셈
+    md = F.cached_media(settings, "bel2018")
+    assert md["categories"] == [BEL_CAT]
+    assert all("NC" not in p["license"] for p in md["photos"])
+
+
+def test_no_media_no_video(settings, monkeypatch):
+    monkeypatch.setattr("agent.context.RunContext.llm", RecapLLM())
+    wiki, _ = commons(with_media=())
+    with pytest.raises(RuntimeError, match="사진·영상이 모자라"):
+        F.make_match("bel2018", settings=settings, wiki=wiki)
+    monkeypatch.setattr(F, "MATCHES", {k: F.MATCHES[k] for k in ("pol2018", "sen2018")})
+    with pytest.raises(RuntimeError, match="더 찾지 못했습니다"):
+        F.make_match("", settings=settings, wiki=wiki)
+
+
+def test_assign_media_prefers_video_and_no_repeats():
+    items = [{"kind": "video"}, {"kind": "image"}, {"kind": "image"}]
+    picks = F.assign_media([{"media": 2}, {"media": 2}, {"media": 2}, {"media": 7}, {}], items)
+    assert picks[0] == 0                                    # 영상이 있으면 첫 장면은 영상
+    assert all(a != b for a, b in zip(picks, picks[1:]))    # 같은 자료 연달아 없음
+    assert all(0 <= k < 3 for k in picks)
+
+
+@pytest.mark.slow
+def test_make_match_auto_and_produce(settings, monkeypatch, match_video):
+    from pathlib import Path
+    from agent.pipeline import produce
+    import random
+    llm = RecapLLM()
+    monkeypatch.setattr("agent.context.RunContext.llm", llm)
+    monkeypatch.setattr(F, "MATCHES", {k: F.MATCHES[k] for k in ("pol2018", "bel2018")})
+    settings.production.tts_provider = "dummy"
+    wiki, _ = commons(match_video)
+    res = F.make_match("", settings=settings, wiki=wiki, rng=random.Random(0))    # 자동: 사진 없는 폴란드전은 건너뜀
+    assert res["key"] == "bel2018" and res["approved"] and res["run"].endswith("-japan-football")
+    assert "原口元気" in llm.prompt and "フェルトンゲン" in llm.prompt and "🎥 영상" in llm.prompt
+    j = session_scope(settings.db_url).get(Script, res["script_id"]).json
+    vis = [sc["fixed_visual"] for sc in j["scenes"]]
+    assert vis[0]["kind"] == "video"                                              # 0초부터 실제 영상
+    assert all(v["source"] == "wikimedia_commons" and Path(v["path"]).exists() for v in vis)
+    assert res["videos"] >= 2 and res["photos"] >= 2 and j["hook"] and j["football"]["key"] == "bel2018"
+    vids = [v["clip_start"] for v in vis if v["kind"] == "video"]
+    assert len(set(vids)) == len(vids)                                            # 영상은 쓸 때마다 다른 구간
+    assert not any(sc.get("emoji") for sc in j["scenes"])                         # 검은 이모지 화면 없음
+    with pytest.raises(RuntimeError):                                             # 다 만들었으면 다시 안 만듦
+        F.make_match("", settings=settings, wiki=wiki)
+    prod = produce(res["script_id"], settings=settings)
+    assert prod.status == "produced", prod.error
+    meta = json.loads((Path(prod.video_path).parent / "meta.json").read_text(encoding="utf-8"))
+    assert "Kremlin.ru" in meta["description"] and "Wikimedia Commons" in meta["description"]
+
+
+def test_scheduler_runs_football_profile(settings, monkeypatch):
+    from agent import scheduler
+    called = []
+    monkeypatch.setattr(F, "daily", lambda name, settings=None: called.append("football"))
+    settings.schedule.profiles = ["jpfootball"]
+    assert scheduler.daily_job(settings, run_fn=lambda *a, **k: called.append("trend"), sleep=lambda s: None)
+    assert called == ["football"]

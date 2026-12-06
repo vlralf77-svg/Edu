@@ -27,6 +27,8 @@ JOB_LABELS = {
     "classic": "명화·고전 영화 하이라이트",
     "anime-plan": "애니 잡학 기획표",
     "anime": "애니 잡학 쇼츠",
+    "football-scan": "일본 경기 사진·영상 찾기",
+    "football": "일본 축구 복기 쇼츠",
     "youtube-login": "YouTube 계정 연결",
 }
 

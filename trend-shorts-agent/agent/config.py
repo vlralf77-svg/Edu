@@ -20,7 +20,7 @@ class ScheduleCfg(BaseModel):
     run_at: str = "07:00"
     retry_count: int = 2          # 자동 실행이 실패하면 다시 시도할 횟수
     retry_wait_min: int = 20      # 재시도 전 대기(분)
-    profiles: list[str] = Field(default_factory=lambda: ["general"])  # 매일 돌릴 분야: general | kids | soccer | japan
+    profiles: list[str] = Field(default_factory=lambda: ["general"])  # 매일 돌릴 분야: general | kids | soccer | japan | jpfootball
 
 
 class CollectCfg(BaseModel):
@@ -211,11 +211,21 @@ class JapanCfg(BaseModel):
     font_path: str = ""              # 비우면 일본어 폰트 자동 탐색 (Windows: Yu Gothic / Meiryo)
 
 
+class FootballCfg(BaseModel):
+    """⚽ 일본 축구 명경기 복기 (실제 사진·영상이 있는 경기만)."""
+    lang: str = "ja"              # ja | ko
+    seconds: int = 40             # 목표 길이 (골이 많은 경기도 들어가게 ⚡ 쇼츠보다 조금 길게)
+    min_photos: int = 3           # 영상이 없을 때 필요한 최소 사진 수 (모자라면 그 경기는 건너뜀)
+    rescan_days: int = 30         # 사진 검색 결과를 다시 찾는 주기
+    max_video_mb: float = 400
+
+
 class Settings(BaseModel):
     profile: str = "general"   # general | kids | soccer | japan (실행마다 자동 결정)
     kids: KidsCfg = KidsCfg()
     soccer: SoccerCfg = SoccerCfg()
     japan: JapanCfg = JapanCfg()
+    football: FootballCfg = FootballCfg()
     schedule: ScheduleCfg = ScheduleCfg()
     collect: CollectCfg = CollectCfg()
     llm: LLMCfg = LLMCfg()

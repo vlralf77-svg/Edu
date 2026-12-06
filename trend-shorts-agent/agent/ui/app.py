@@ -194,6 +194,35 @@ if page == PAGES[0]:
         import random as _rnd
         start_job("classic", ["classic", "film", "--lang", clang, *rv, "--work", old_anime or _rnd.choice(aleft)])
 
+    st.subheader("⚽ 일본 축구 명경기 복기")
+    st.caption("일본이 뛴 명경기를 골 순서대로 다시 보여 줍니다. Wikimedia Commons 에서 **그 경기에서 찍힌 실제 사진·영상**"
+               "(자유 라이선스)을 자동으로 찾아 넣고, 사진·영상이 모자란 경기는 건너뜁니다 — 사진 없는 영상은 만들지 않아요. "
+               "영상이 있으면 영상을 먼저 씁니다 (원래 소리 대신 해설 + 직접 만든 음악). 촬영자·라이선스는 화면과 설명란에 자동 표기.")
+    from agent.football import MATCHES, cached_media, enough, made_matches
+    fmade = made_matches(settings)
+    rows = []
+    for k, m in MATCHES.items():
+        md = cached_media(settings, k)
+        rows.append({"경기": m["ko"], "날짜": m["date"],
+                     "사진": len(md["photos"]) if md else "?", "영상": len(md["videos"]) if md else "?",
+                     "만들 수 있음": ("✅" if enough(md, settings) else "❌") if md else "아직 안 찾음",
+                     "만듦": "✅" if k in fmade else ""})
+    with st.expander(f"경기 목록 ({len(MATCHES)}경기) · 실제 사진·영상 수"):
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    fb1, fb2 = st.columns(2)
+    if fb1.button("📷 사진·영상 있는 경기 찾기", use_container_width=True,
+                  help="경기마다 Commons 에서 사진·영상 수를 셉니다 (몇 분 걸려요)"):
+        start_job("football-scan", ["football-scan", "--refresh"])
+    okeys = [k for k in MATCHES if enough(cached_media(settings, k), settings)]
+    fpick = fb2.selectbox("경기", [""] + okeys, key="fb_match",
+                          format_func=lambda k: "🎲 자동 (사진·영상 있는 안 만든 경기)" if not k else
+                          MATCHES[k]["ko"] + (" ✅ 만듦" if k in fmade else ""))
+    freview = st.checkbox("렌더 전에 대본 확인하기", key="fb_review")
+    if st.button("⚽ 일본 경기 복기 쇼츠 만들기", use_container_width=True, type="primary"):
+        start_job("football", ["football", *(["--match", fpick] if fpick else []),
+                               *(["--review"] if freview else [])])
+    st.caption("매일 자동으로 1편씩: 아래 🤖 완전 자동 모드의 '매일 만들 분야'에서 ⚽ 일본 경기 복기를 고르세요.")
+
     st.subheader("📺 애니 잡학 시리즈")
     st.caption("작품 이름을 넣으면 위키백과를 읽고 15~20편 기획표(등장인물·명장면·뒷이야기)를 만든 뒤, "
                "편마다 ⚡ 결과 먼저 쇼츠로 만듭니다. 애니 그림·영상은 쓰지 않고 자막·이모지·숫자 화면으로 만들어요. "
@@ -574,7 +603,8 @@ elif page == PAGES[4]:
     from agent.publish.youtube_upload import client_secret_path, token_path
     full_now = (not settings.review.require_approval) and settings.publish.auto_upload
     with st.form("fullauto"):
-        PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구", "japan": "🇯🇵 일본 (일본어)"}
+        PROF = {"general": "일반 트렌드", "kids": "🧒 어린이", "soccer": "⚽ 축구", "japan": "🇯🇵 일본 (일본어)",
+                "jpfootball": "⚽ 일본 경기 복기 (실제 사진·영상)"}
         profs = st.multiselect("매일 만들 분야", list(PROF),
                                [p for p in settings.schedule.profiles if p in PROF] or ["general"],
                                format_func=PROF.get)
