@@ -253,7 +253,7 @@ def build_description(script: dict, visuals: list[dict], bgm_meta: dict, cta_sty
     else:
         lines += [T["sources"]] + [f"- {u}" for u in script.get("sources", [])]
     credits = []
-    for v in visuals:
+    for v in [x for v_ in visuals for x in [v_, *v_.get("also", [])]]:   # also: 한 장면에 쓴 사진 여러 장 (⚽ 경기 복기)
         if v.get("source") == "wikimedia_commons":  # CC BY/BY-SA 는 저작자·라이선스 표기 의무
             c = f"\"{v.get('title', '').removeprefix('File:')}\" by {v.get('author')}, {v.get('license')}, via Wikimedia Commons {v.get('page', '')}"
         elif v.get("source") == "article":

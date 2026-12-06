@@ -205,13 +205,13 @@ if page == PAGES[0]:
         md = cached_media(settings, k)
         rows.append({"경기": m["ko"], "날짜": m["date"],
                      "사진": len(md["photos"]) if md else "?", "영상": len(md["videos"]) if md else "?",
-                     "만들 수 있음": ("✅" if enough(md, settings) else "❌") if md else "아직 안 찾음",
+                     "만들 수 있음": ("✅" if enough(md, settings) else "❌") if md else "아직 안 찾음 (또는 접속 실패 → 다시 찾기)",
                      "만듦": "✅" if k in fmade else ""})
     with st.expander(f"경기 목록 ({len(MATCHES)}경기) · 실제 사진·영상 수"):
         st.dataframe(rows, hide_index=True, use_container_width=True)
     fb1, fb2 = st.columns(2)
     if fb1.button("📷 사진·영상 있는 경기 찾기", use_container_width=True,
-                  help="경기마다 Commons 에서 사진·영상 수를 셉니다 (몇 분 걸려요)"):
+                  help="경기마다 Commons 에서 사진·영상 수를 셉니다. 요청 제한을 피하려고 천천히 찾아서 10~20분 걸려요"):
         start_job("football-scan", ["football-scan", "--refresh"])
     okeys = [k for k in MATCHES if enough(cached_media(settings, k), settings)]
     fpick = fb2.selectbox("경기", [""] + okeys, key="fb_match",

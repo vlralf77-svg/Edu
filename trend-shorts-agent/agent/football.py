@@ -155,10 +155,28 @@ def category_matches(cat: str, m: dict) -> bool:
     return any(w in t for w in JAPAN_WORDS[:3]) and any(_norm(o) in t for o in m["opp"]) and m["date"][:4] in t
 
 
+API_INTERVAL = 1.5      # Commons 는 짧은 시간에 요청이 몰리면 429(Too Many Requests) 로 막는다 → 요청 사이 간격
+_last_call = [0.0]
+
+
 def _api(wiki, **params) -> dict:
-    r = wiki.http.get(COMMONS, params={"action": "query", "format": "json", **params})
-    r.raise_for_status()
-    return r.json()
+    """간격을 두고 요청, 429·503 이면 서버가 알려 준 시간만큼 기다렸다 다시 (최대 4번)."""
+    import httpx
+    for attempt in range(5):
+        wait = API_INTERVAL - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        r = wiki.http.get(COMMONS, params={"action": "query", "format": "json", **params})
+        if r.status_code in (429, 503) and attempt < 4:
+            ra = r.headers.get("retry-after", "")
+            sec = min(int(ra) if ra.isdigit() else 20 * (attempt + 1), 90) + 2
+            log.info("Commons 가 잠시 기다리라고 함(%s) → %d초 뒤 다시", r.status_code, sec)
+            time.sleep(sec if API_INTERVAL else 0)
+            continue
+        r.raise_for_status()
+        return r.json()
+    raise httpx.HTTPError("Commons 요청 재시도 초과")
 
 
 def _parse(p: dict, from_category: bool, m: dict) -> dict | None:
@@ -199,13 +217,23 @@ def _parse(p: dict, from_category: bool, m: dict) -> dict | None:
 def find_media(wiki, m: dict) -> dict:
     """그 경기의 자유 라이선스 사진·영상 목록 {photos, videos}."""
     found: dict[str, dict] = {}
+    calls = {"ok": 0, "fail": 0}
+
+    def api(**kw):
+        try:
+            d = _api(wiki, **kw)
+            calls["ok"] += 1
+            return d
+        except Exception:
+            calls["fail"] += 1
+            raise
     year = m["date"][:4]
     queries = [f"Japan {m['opp'][0]} {year}", f"{m['opp'][0]} Japan {m['date']}"]
     # 1) 경기 분류 (Commons 는 경기마다 'Category:Belgium v Japan (2018 FIFA World Cup)' 같은 분류가 있는 경우가 많음)
     cats = []
     for q in queries[:1]:
         try:
-            hits = _api(wiki, list="search", srnamespace=14, srsearch=q, srlimit=20).get("query", {}).get("search", [])
+            hits = api(list="search", srnamespace=14, srsearch=q, srlimit=20).get("query", {}).get("search", [])
         except Exception as e:  # noqa: BLE001
             log.warning("Commons 분류 검색 실패 %s: %s", q, e)
             hits = []
@@ -213,7 +241,7 @@ def find_media(wiki, m: dict) -> dict:
     for cat in cats[:3]:
         for prop, key in (("imageinfo", "ii"), ("videoinfo", "vi")):
             try:
-                pages = _api(wiki, generator="categorymembers", gcmtitle=cat, gcmtype="file", gcmlimit=60, prop=prop,
+                pages = api(generator="categorymembers", gcmtitle=cat, gcmtype="file", gcmlimit=60, prop=prop,
                              **{f"{key}prop": "url|size|mime|extmetadata" + ("|derivatives" if key == "vi" else ""),
                                 f"{key}urlwidth": 1920}).get("query", {}).get("pages", {})
             except Exception as e:  # noqa: BLE001
@@ -227,7 +255,7 @@ def find_media(wiki, m: dict) -> dict:
     for q in queries:
         for ftype, prop, key in (("bitmap", "imageinfo", "ii"), ("video", "videoinfo", "vi")):
             try:
-                pages = _api(wiki, generator="search", gsrnamespace=6, gsrsearch=f"{q} filetype:{ftype}", gsrlimit=30,
+                pages = api(generator="search", gsrnamespace=6, gsrsearch=f"{q} filetype:{ftype}", gsrlimit=30,
                              prop=prop, **{f"{key}prop": "url|size|mime|extmetadata" + ("|derivatives" if key == "vi"
                                                                                            else ""),
                                            f"{key}urlwidth": 1920}).get("query", {}).get("pages", {})
@@ -238,10 +266,33 @@ def find_media(wiki, m: dict) -> dict:
                 it = _parse(p, False, m)
                 if it:
                     found.setdefault(it["title"], it)
-    items = sorted(found.values(), key=lambda x: -x["score"])
-    return {"photos": [x for x in items if x["kind"] == "image"][:15],
-            "videos": [x for x in items if x["kind"] == "video"][:4], "categories": cats[:3],
-            "checked": time.strftime("%Y-%m-%d")}
+    if not calls["ok"]:
+        raise RuntimeError("Wikimedia Commons 에 접속하지 못했습니다 (인터넷 연결 또는 요청 제한) — 잠시 뒤 다시 찾아 주세요")
+    # 같은 사진의 잘라낸 판(… (cropped).jpg)은 원본이 있으면 뺌
+    titles = set(found)
+    items = [x for x in found.values() if not (x["title"].endswith(" (cropped).jpg")
+                                               and x["title"].replace(" (cropped).jpg", ".jpg") in titles)]
+    best = sorted(items, key=lambda x: -x["score"])
+    photos = sorted([x for x in best if x["kind"] == "image"][:MAX_PHOTOS], key=shot_order)   # 촬영 순서 (경기 흐름)
+    return {"photos": photos, "videos": [x for x in best if x["kind"] == "video"][:4], "categories": cats[:3],
+            "checked": time.strftime("%Y-%m-%d"), "complete": not calls["fail"]}
+
+
+MAX_PHOTOS = 40
+_SHOT_TIME = re.compile(r"(\d{4}-\d{2}-\d{2})[ _T](\d{2})[-:.](\d{2})(?:[-:.](\d{2}))?")
+
+
+def shot_time(it: dict) -> str:
+    """파일 이름·촬영일에서 촬영 시각 (예: '2018-07-02 22-04-41 …jpg' → '22:04')."""
+    mt = _SHOT_TIME.search(it.get("title", "")) or _SHOT_TIME.search(it.get("date", ""))
+    return f"{mt.group(2)}:{mt.group(3)}" if mt else ""
+
+
+def shot_order(it: dict) -> tuple:
+    mt = _SHOT_TIME.search(it.get("title", "")) or _SHOT_TIME.search(it.get("date", ""))
+    num = re.search(r"(\d+)\)?\.\w+$", it.get("title", ""))
+    return (mt.group(0) if mt else "~", it.get("title", "")[:-len(num.group(0))] if num else it.get("title", ""),
+            int(num.group(1)) if num else 0)
 
 
 def media_dir(settings) -> Path:
@@ -263,6 +314,8 @@ def media_for(settings, wiki, key: str, refresh: bool = False) -> dict:
         if age < settings.football.rescan_days:
             return old
     res = find_media(wiki, MATCHES[key])
+    if not res.get("complete", True) and not enough(res, settings):
+        return res          # 일부 요청이 실패해서 모자란 결과는 저장하지 않음 (다음에 다시 찾음)
     p = media_dir(settings) / "media" / f"{key}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -416,12 +469,7 @@ def build_visuals(wiki, scenes: list[dict], items: list[dict], picks: list[int],
                 path = cut_clip(files[j], start, min(L, dur) if dur else L, work / f"scene_{i:02d}.mp4", size)
                 vis = {**base, "kind": "video", "path": str(path), "clip_start": round(start, 2)}
             else:
-                img = Image.open(files[j])
-                z = 1.0 if i == 1 else min(max(float(sc.get("zoom") or 1.4), 1.0), 2.2)
-                crop = crop_focus(img, float(sc.get("focus_x", .5)), float(sc.get("focus_y", .45)), z, size)
-                path = work / f"scene_{i:02d}.jpg"
-                credit_on_photo(crop, it, settings.production.font_path).save(path, quality=92)
-                vis = {**base, "kind": "image", "path": str(path)}
+                vis = photo_scene(wiki, sc, i, j, items, files, cache, L, work, size, settings, picks)
             break
         if vis is None:
             raise RuntimeError("실제 사진·영상을 하나도 받지 못했습니다 (인터넷 연결 확인) — 사진 없는 영상은 만들지 않습니다")
@@ -429,7 +477,65 @@ def build_visuals(wiki, scenes: list[dict], items: list[dict], picks: list[int],
     return out
 
 
+def photo_scene(wiki, sc, i, j, items, files, cache, L, work, size, settings, picks) -> dict:
+    """사진 장면 = 그 무렵 찍힌 사진 1~3장을 천천히 확대·축소하며 넘기는 짧은 영상 (정지 화면보다 움직임 있게).
+    고른 사진 다음에 찍힌 사진(다른 장면의 대표 사진이 아닌 것)을 이어 붙인다."""
+    from PIL import Image
+    from .classics import crop_focus
+    from .production.composer import run_ffmpeg
+    n_shots = max(1, min(3, round(L / 1.9)))
+    chosen = [j]
+    for k in range(j + 1, len(items)):
+        if len(chosen) >= n_shots:
+            break
+        if items[k]["kind"] == "image" and k not in picks:
+            chosen.append(k)
+    shots = []
+    big = (size[0] * 3 // 2 // 2 * 2, size[1] * 3 // 2 // 2 * 2)     # 확대 여유
+    for n, k in enumerate(chosen):
+        if k not in files:
+            try:
+                files[k] = _download(wiki, items[k], cache, 40)
+            except Exception as e:  # noqa: BLE001
+                log.warning("사진 받기 실패 %s: %s", items[k]["title"], e)
+                files[k] = None
+        if not files[k]:
+            continue
+        img = Image.open(files[k])
+        if n == 0:
+            z = 1.0 if i == 1 else min(max(float(sc.get("zoom") or 1.3), 1.0), 2.2)
+            crop = crop_focus(img, float(sc.get("focus_x", .5)), float(sc.get("focus_y", .45)), z, big)
+        else:
+            crop = crop_focus(img, .5, .45, 1.15, big)
+        p = work / f"scene_{i:02d}_{n}.jpg"
+        credit_on_photo(crop, items[k], settings.production.font_path).save(p, quality=92)
+        shots.append((k, p))
+    if not shots:
+        raise RuntimeError("사진을 받지 못했습니다")
+    d = L / len(shots)
+    fr = max(int(round(d * 30)), 2)
+    args, fc = [], []
+    for n, (_, p) in enumerate(shots):
+        args += ["-loop", "1", "-t", f"{d:.3f}", "-i", str(p)]
+        zoom = f"1+0.10*on/{fr}" if (i + n) % 2 == 0 else f"1.10-0.10*on/{fr}"      # 확대·축소 번갈아
+        fc.append(f"[{n}:v]zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={size[0]}x{size[1]}"
+                  f":fps=30,trim=end_frame={fr},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[s{n}]")
+    fc.append("".join(f"[s{n}]" for n in range(len(shots))) + f"concat=n={len(shots)}:v=1:a=0[v]")
+    out = work / f"scene_{i:02d}.mp4"
+    run_ffmpeg([*args, "-filter_complex", ";".join(fc), "-map", "[v]", "-an", "-r", "30", "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "20", str(out)])
+    meta = [{x: items[k][x] for x in ("url", "page", "author", "license", "source", "title")} for k, _ in shots]
+    return {**meta[0], "kind": "video", "path": str(out), "photos": len(shots), "also": meta[1:],
+            "photo_motion": True}
+
+
 # ---------------------------------------------------------------- 대본 + 등록
+def _short(it: dict) -> str:
+    d = re.sub(r"\s+", " ", it.get("desc", "")).strip()
+    name = it["title"].removeprefix("File:")
+    return (name if len(d) < 8 else f"{name} — {d}")[:140]
+
+
 def _excerpt(text: str, m: dict, width: int = 4500) -> str:
     """긴 대회 문서에서 이 경기 부분만 (상대 팀 이름 근처)."""
     if len(text) <= width:
@@ -476,8 +582,9 @@ def make_match(key: str = "", lang: str = "", settings=None, wiki=None, llm=None
         if not pages:
             raise RuntimeError("위키백과 경기 기록을 읽지 못했습니다 (인터넷 연결을 확인하세요)")
         target = int(s.football.seconds * s.script.chars_per_second * 0.92)
-        mlist = "\n".join(f"[{i}] {'🎥 영상' if it['kind'] == 'video' else '📷 사진'}: {it['desc'][:120]}"
-                          + (f" ({it['date']})" if it.get("date") else "") for i, it in enumerate(items))
+        mlist = "\n".join(f"[{i}] {'🎥 영상' if it['kind'] == 'video' else '📷 사진'}"
+                          + (f" {shot_time(it)}" if shot_time(it) else "") + f": {_short(it)}"
+                          for i, it in enumerate(items))
         info = "\n\n".join(f"[위키백과 {p['lang']}: {p['title']}] {p['url']}\n{p['text']}" for p in pages)
         prompt = load_prompt("football_recap", match=m["ja"], comp=m["comp"], date=m["date"],
                              goals="\n".join(f"- {g}" for g in m["goals"]), media=mlist, info=info,
@@ -497,7 +604,7 @@ def make_match(key: str = "", lang: str = "", settings=None, wiki=None, llm=None
         sources = [p["url"] for p in pages]
         research = {"sources": [{"url": p["url"], "title": p["title"], "publisher": "Wikipedia", "published_date": "",
                                  "facts": []} for p in pages], "articles": [], "confidence": "user"}
-        n_vid = sum(1 for v in visuals if v["kind"] == "video")
+        n_vid = sum(1 for v in visuals if v["kind"] == "video" and not v.get("photo_motion"))
         script = {"title": data.get("title") or m["ja"], "hashtags": data.get("hashtags", []), "estimated_seconds": 0,
                   "scenes": [{"idx": i, "narration": sc["narration"], "on_screen_text": sc.get("on_screen_text", ""),
                               "visual_query": "", "visual_subject": "", "seconds": 0, "fixed_visual": vis,

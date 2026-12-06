@@ -15,6 +15,11 @@ from agent.models import Script, session_scope
 from .conftest import FakeLLM
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch):
+    monkeypatch.setattr(F, "API_INTERVAL", 0)
+
+
 def _photo(color=(40, 120, 60)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (1600, 1067), color).save(buf, "JPEG")
@@ -67,7 +72,7 @@ def commons(video: bytes = b"", with_media=("bel2018",)):
                 pages = [_file("File:Belgium - Japan 2018 highlights.webm", "video")]
             else:
                 pages = [_file(f"File:Belgium-Japan 2018 ({i}).jpg", desc=f"Haraguchi goal celebration {i}")
-                         for i in range(4)]
+                         for i in range(12)]
                 pages += [_file("File:Japan logo.svg"), _file("File:NC photo.jpg", lic="CC BY-NC 2.0")]
             return httpx.Response(200, json={"query": {"pages": {str(i): p for i, p in enumerate(pages)}}})
         if "commons.wikimedia.org" in u and q.get("generator") == "search":
@@ -109,7 +114,7 @@ def test_scan_skips_matches_without_media(settings):
     wiki, _ = commons()
     rows = F.scan(settings, wiki, keys=["bel2018", "pol2018"])
     bel, pol = rows
-    assert bel["ok"] and bel["photos"] == 4 and bel["videos"] == 1            # NC 라이선스·로고는 빠짐
+    assert bel["ok"] and bel["photos"] == 12 and bel["videos"] == 1            # NC 라이선스·로고는 빠짐
     assert not pol["ok"] and pol["photos"] == 0                                # 관계없는 사진은 안 셈
     md = F.cached_media(settings, "bel2018")
     assert md["categories"] == [BEL_CAT]
@@ -152,7 +157,7 @@ def test_make_match_auto_and_produce(settings, monkeypatch, match_video):
     assert vis[0]["kind"] == "video"                                              # 0초부터 실제 영상
     assert all(v["source"] == "wikimedia_commons" and Path(v["path"]).exists() for v in vis)
     assert res["videos"] >= 2 and res["photos"] >= 2 and j["hook"] and j["football"]["key"] == "bel2018"
-    vids = [v["clip_start"] for v in vis if v["kind"] == "video"]
+    vids = [v["clip_start"] for v in vis if "clip_start" in v]
     assert len(set(vids)) == len(vids)                                            # 영상은 쓸 때마다 다른 구간
     assert not any(sc.get("emoji") for sc in j["scenes"])                         # 검은 이모지 화면 없음
     with pytest.raises(RuntimeError):                                             # 다 만들었으면 다시 안 만듦
@@ -160,6 +165,7 @@ def test_make_match_auto_and_produce(settings, monkeypatch, match_video):
     prod = produce(res["script_id"], settings=settings)
     assert prod.status == "produced", prod.error
     meta = json.loads((Path(prod.video_path).parent / "meta.json").read_text(encoding="utf-8"))
+    assert any(v.get("photo_motion") and v["photos"] >= 2 for v in vis)        # 사진 장면 = 여러 장이 움직이는 영상
     assert "Kremlin.ru" in meta["description"] and "Wikimedia Commons" in meta["description"]
 
 
@@ -170,3 +176,29 @@ def test_scheduler_runs_football_profile(settings, monkeypatch):
     settings.schedule.profiles = ["jpfootball"]
     assert scheduler.daily_job(settings, run_fn=lambda *a, **k: called.append("trend"), sleep=lambda s: None)
     assert called == ["football"]
+
+
+def test_rate_limit_waits_and_failed_scan_not_cached(settings):
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": "1"}, text="too many")
+        return httpx.Response(200, json={"query": {"search": []}})
+    wiki = WikiClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    assert F._api(wiki, list="search", srsearch="x") == {"query": {"search": []}}   # 429 → 기다렸다 다시
+    assert len(calls) == 2
+
+    down = WikiClient(httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(429, text="no"))))
+    rows = F.scan(settings, down, keys=["bel2018"])
+    assert rows[0]["error"] and not rows[0]["ok"]
+    assert F.cached_media(settings, "bel2018") is None             # 접속 실패를 '사진 0장'으로 저장하지 않음
+
+
+def test_photos_in_shot_order():
+    its = [{"title": "File:2018-07-02 22-50-43 A.jpg"}, {"title": "File:2018-07-02 22-04-41 B.jpg"},
+           {"title": "File:Japan-Senegal (2018) 10.jpg"}, {"title": "File:Japan-Senegal (2018) 9.jpg"}]
+    assert [F.shot_time(x) for x in its[:2]] == ["22:50", "22:04"]
+    order = sorted(its, key=F.shot_order)
+    assert order[0]["title"].endswith("22-04-41 B.jpg") and order[2]["title"].endswith(" 9.jpg")
