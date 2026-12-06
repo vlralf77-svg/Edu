@@ -596,14 +596,17 @@ def credit_on_photo(img, item: dict, font_path: str):
     d = ImageDraw.Draw(img, "RGBA")
     W, H = img.size
     txt = f"Photo: {re.sub(r'\s+', ' ', item.get('author', ''))[:40]} / {item.get('license', '')} · Wikimedia Commons"
+    size = max(18, min(W, H * 16 // 9) // 42)
     try:
-        f = ImageFont.truetype(font_path, max(18, W // 45)) if font_path else ImageFont.load_default()
+        f = ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default(size)
     except OSError:
-        f = ImageFont.load_default()
+        f = ImageFont.load_default(size)
+    # 확대·축소(최대 1.1배)에 잘리지 않게 가장자리에서 떨어진 왼쪽 아래 (세로 화면은 자막 위쪽)
+    x = int(W * 0.07)
+    y = int(H * (0.80 if W > H else 0.58))
     tw = d.textlength(txt, font=f)
-    y = int(H * 0.70)
-    d.rectangle((W - tw - 36, y - 8, W - 8, y + f.size + 10), fill=(0, 0, 0, 150))
-    d.text((W - tw - 22, y), txt, font=f, fill=(235, 235, 235))
+    d.rectangle((x - 12, y - 6, x + tw + 12, y + size + 10), fill=(0, 0, 0, 150))
+    d.text((x, y), txt, font=f, fill=(235, 235, 235))
     return img
 
 
@@ -816,7 +819,7 @@ def make_match(key: str = "", lang: str = "", settings=None, wiki=None, llm=None
         picks = assign_media(scenes, items)
         work = ctx.run_dir / "football" / key
         work.mkdir(parents=True, exist_ok=True)
-        visuals = build_visuals(wiki, scenes, items, picks, lengths, work, target_size(s.production.style), base)
+        visuals = build_visuals(wiki, scenes, items, picks, lengths, work, target_size(s.production.style), s)
         sources = [p["url"] for p in pages]
         research = {"sources": [{"url": p["url"], "title": p["title"], "publisher": "Wikipedia", "published_date": "",
                                  "facts": []} for p in pages], "articles": [], "confidence": "user"}
