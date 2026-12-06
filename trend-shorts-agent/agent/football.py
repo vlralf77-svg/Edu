@@ -53,14 +53,14 @@ MATCHES: dict[str, dict] = {
                     wiki_en="2022 FIFA World Cup Group E",
                     goals=["11' モラタ (スペイン)", "48' 堂安律 (日本)", "51' 田中碧 (日本)"]),
     "cro2022": dict(ja="日本 1-1 クロアチア (PK 1-3)", ko="일본 1-1 크로아티아 (승부차기 1-3)", date="2022-12-05",
-                    comp="2022 FIFAワールドカップ ラウンド16", opp=["Croatia", "クロアチア", "Hrvatska"],
+                    comp="2022 FIFAワールドカップ ラウンド16", opp=["Croatia", "クロアチア", "Hrvatska", "Kroatien", "Croatie"],
                     wiki_ja="2022 FIFAワールドカップ・決勝トーナメント", wiki_en="2022 FIFA World Cup knockout stage",
                     goals=["43' 前田大然 (日本)", "55' ペリシッチ (クロアチア)", "PK戦 1-3"]),
     "cri2022": dict(ja="日本 0-1 コスタリカ", ko="일본 0-1 코스타리카", date="2022-11-27", comp="2022 FIFAワールドカップ グループE",
                     opp=["Costa Rica", "コスタリカ"], wiki_ja="2022 FIFAワールドカップ・グループE",
                     wiki_en="2022 FIFA World Cup Group E", goals=["81' フレール (コスタリカ)"]),
     "den2010": dict(ja="日本 3-1 デンマーク", ko="일본 3-1 덴마크", date="2010-06-24", comp="2010 FIFAワールドカップ グループE",
-                    opp=["Denmark", "デンマーク", "Danmark"], wiki_ja="2010 FIFAワールドカップ・グループE",
+                    opp=["Denmark", "デンマーク", "Danmark", "Dänemark", "Daenemark"], wiki_ja="2010 FIFAワールドカップ・グループE",
                     wiki_en="2010 FIFA World Cup Group E",
                     goals=["17' 本田圭佑 FK (日本)", "30' 遠藤保仁 FK (日本)", "81' トマソン (デンマーク)",
                            "87' 岡崎慎司 (日本)"]),
@@ -112,9 +112,14 @@ MATCHES: dict[str, dict] = {
                             "PK戦 3-1"]),
 }
 
-JAPAN_WORDS = ("japan", "japanese", "日本", "nippon", "japon", "giappone", "japón", "japão")
+JAPAN_WORDS = ("japan", "japanese", "日本", "nippon", "japon", "giappone", "japón", "japão", "japonia", "japans",
+               "japonya", "япон", "japana", "japanu")
+# 축구 경기라는 표시가 있어야 함 ('Japanese Cheesewood … Spain 2022' 같은 식물·외교 사진이 섞이지 않게)
+FOOTBALL = re.compile(r"football|soccer|fifa|world ?cup|worldcup|mundial|fu(ss|ß)ball|calcio|f[uú]tbol|futebol|nogomet|"
+                      r"voetbal|asian cup|olympi|サッカー|ワールドカップ|w杯|五輪|オリンピック|なでしこ|축구|월드컵|"
+                      r"футбол|чемпионат мира|матч|\bwm\b|coupe du monde|copa del mundo|stadium|stadion", re.I)
 NOT_MATCH_PHOTO = re.compile(r"logo|flag|map\b|kit\b|emblem|ticket|stamp|poster|badge|crest|mascot|schedule|"
-                             r"bracket|draw\b|coin|banknote|\.svg$|signature", re.I)
+                             r"bracket|draw\b|coin|banknote|\.svg$|signature|line.?ups?\b|formation", re.I)
 BIG_MOMENT = re.compile(r"goal|celebrat|score|ゴール|得点|歓喜|penalty|PK|header|save", re.I)
 
 PLAN_SCHEMA = {
@@ -142,17 +147,26 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").lower())
 
 
+def _word(w: str, t: str) -> bool:
+    """영어 낱말은 낱말 단위로 (usa ≠ musashi, iran ≠ tirana). 한자·키릴 문자는 포함 여부."""
+    w = _norm(w)
+    if re.fullmatch(r"[a-z' .äöüéèáíóúãçß-]+", w):
+        return re.search(rf"(?<![a-z]){re.escape(w)}", t) is not None
+    return w in t
+
+
 def is_this_match(text: str, m: dict) -> bool:
-    """파일 이름·설명·분류에 일본 + 상대 팀 + 그 경기 날짜(없으면 연도)가 모두 있어야 이 경기 사진으로 본다."""
+    """파일 이름·설명·분류에 축구 + 일본 + 상대 팀 + 그 경기 날짜(없으면 연도)가 모두 있어야 이 경기 사진으로 본다."""
     t = _norm(text)
     year = m["date"][:4]
-    return (any(w in t for w in JAPAN_WORDS) and any(_norm(o) in t for o in m["opp"])
-            and (m["date"] in t or year in t))
+    return (bool(FOOTBALL.search(t)) and any(_word(w, t) for w in JAPAN_WORDS)
+            and any(_word(o, t) for o in m["opp"]) and (m["date"] in t or year in t))
 
 
 def category_matches(cat: str, m: dict) -> bool:
     t = _norm(cat)
-    return any(w in t for w in JAPAN_WORDS[:3]) and any(_norm(o) in t for o in m["opp"]) and m["date"][:4] in t
+    return (bool(FOOTBALL.search(t)) and any(_word(w, t) for w in JAPAN_WORDS[:3])
+            and any(_word(o, t) for o in m["opp"]) and m["date"][:4] in t)
 
 
 API_INTERVAL = 1.5      # Commons 는 짧은 시간에 요청이 몰리면 429(Too Many Requests) 로 막는다 → 요청 사이 간격

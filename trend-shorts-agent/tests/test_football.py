@@ -102,9 +102,15 @@ class RecapLLM(FakeLLM):
 
 def test_only_this_match_photos():
     m = F.MATCHES["bel2018"]
-    assert F.is_this_match("File:Belgium v Japan Rostov 2018-07-02.jpg", m)
-    assert not F.is_this_match("File:Japan v Belgium Saitama 2002.jpg", m)       # 같은 상대, 다른 대회
-    assert not F.is_this_match("File:Belgium v Brazil 2018.jpg", m)              # 일본 경기 아님
+    assert F.is_this_match("File:Belgium v Japan Rostov 2018-07-02 World Cup.jpg", m)
+    assert not F.is_this_match("File:Japan v Belgium Saitama 2002 World Cup.jpg", m)       # 같은 상대, 다른 대회
+    assert not F.is_this_match("File:Belgium v Brazil 2018 World Cup.jpg", m)              # 일본 경기 아님
+    assert not F.is_this_match("File:Japanese Cheesewood - Santa Margalida, Spain 2022-04-14.jpg", F.MATCHES["esp2022"])
+    assert not F.is_this_match("File:Amezaiku.jpg Japanese candy art USA 2011", F.MATCHES["usa2011w"])   # 축구 아님
+    assert F.is_this_match("File:Japanese players celebrating goals against Germany at the FIFA World Cup 2022.webm",
+                           F.MATCHES["ger2022"])
+    assert F.is_this_match("File:Kevin De Bruyne.jpg Потрясающий камбэк Бельгии в матче с Японией 2018 Belgium", m)
+    assert not F.category_matches("Category:Relations of Japan and Poland in 2018", F.MATCHES["pol2018"])
     assert F.category_matches(BEL_CAT, m)
     assert not F.category_matches("Category:Belgium v Japan (2002 FIFA World Cup)", m)
     assert len(F.MATCHES) >= 15 and all(x["goals"] and x["opp"] and x["date"] for x in F.MATCHES.values())
