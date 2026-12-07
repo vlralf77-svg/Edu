@@ -194,6 +194,20 @@ if page == PAGES[0]:
         import random as _rnd
         start_job("classic", ["classic", "film", "--lang", clang, *rv, "--work", old_anime or _rnd.choice(aleft)])
 
+    from agent.classics import JIDAI_FILMS
+    st.markdown("**🗡 일본 시대극 (저작권이 끝난 옛 사무라이·에도 영화 · 실제 영상이 나와요)**")
+    st.caption("야마나카 사다오·미조구치 겐지·마키노 쇼조 감독의 1928~1941년 작품. 일본에서 저작권이 끝난 영화만 넣었어요 "
+               "(구로사와 아키라 등 유명 시대극은 아직 보호 중이라 제외). 처음 만들 때 영화 파일(수백 MB)을 받느라 시간이 걸려요.")
+    jleft = [k for k in JIDAI_FILMS if k not in amade] or JIDAI_FILMS
+    jidai = st.selectbox("🗡 일본 시대극", [""] + JIDAI_FILMS, key="cl_jidai",
+                         format_func=lambda k: "🎲 추천 (아직 안 만든 작품)" if not k else
+                         f"{clabel('film', k)} · {FILMS[k][5]}" + (" ✅ 만듦" if k in amade else ""))
+    if jidai:
+        st.caption(f"ℹ️ {FILMS[jidai][-1]}")
+    if st.button("🗡 시대극 하이라이트 만들기", use_container_width=True):
+        import random as _rnd
+        start_job("classic", ["classic", "film", "--lang", clang, *rv, "--work", jidai or _rnd.choice(jleft)])
+
     st.subheader("⚽ 일본 축구 명경기 복기")
     st.caption("일본이 뛴 명경기를 골 순서대로 다시 보여 줍니다. Wikimedia Commons 에서 **그 경기에서 찍힌 실제 사진·영상**"
                "(자유 라이선스)을 자동으로 찾아 넣고, 사진·영상이 모자란 경기는 건너뜁니다 — 사진 없는 영상은 만들지 않아요. "

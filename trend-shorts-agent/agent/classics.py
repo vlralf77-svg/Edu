@@ -158,6 +158,27 @@ FILMS.update({
     "prince_achmed": ("アクメッド王子の冒険", "아크메드 왕자의 모험", "The Adventures of Prince Achmed", "アクメッド王子の冒険",
                       "Die Abenteuer des Prinzen Achmed 1926", "ロッテ・ライニガー, 1926年", EU_NOTE),
 })
+# 🗡 일본 시대극 (時代劇) — 일본에서 저작권이 끝난 작품만: 감독이 1967년 이전에 사망 + 1953년 이전 공개
+# (옛 저작권법 '사망 후 38년' · 공개 후 50년이 2004년 연장 전에 모두 끝남). 구로사와 아키라·이토 다이스케·
+# 이나가키 히로시·기누가사 데이노스케 작품은 아직 보호 중이라 넣지 않는다. Commons 에 실제 영상이 있는 것만.
+JIDAI_NOTE = "일본·미국 퍼블릭 도메인 (원래 소리는 쓰지 않음) · 유럽 일부 국가는 아직 보호 중일 수 있음"
+FILMS.update({
+    "ninjo_kamifusen": ("人情紙風船", "인정 종이풍선", "Humanity and Paper Balloons", "人情紙風船",
+                        "Humanity and Paper Balloons 1937", "山中貞雄, 1937年", JIDAI_NOTE),
+    "hyakuman_ryo": ("丹下左膳余話 百萬両の壺", "단게 사젠: 백만 냥의 항아리", "The Million Ryo Pot",
+                     "丹下左膳余話 百萬両の壺", "The Million Ryo Pot 1935", "山中貞雄, 1935年", JIDAI_NOTE),
+    "kochiyama": ("河内山宗俊", "고우치야마 소슌", "Kōchiyama Sōshun (film)", "河内山宗俊 (映画)",
+                  "Priest of Darkness 1936", "山中貞雄, 1936年", JIDAI_NOTE),
+    "jitsuroku_chushingura": ("忠魂義烈 実録忠臣蔵", "실록 주신구라 (47인의 무사)", "Chūkon giretsu: Jitsuroku Chūshingura",
+                              "忠魂義烈 実録忠臣蔵", "Chūkon giretsu Jitsuroku Chūshingura 1928", "牧野省三, 1928年",
+                              JIDAI_NOTE),
+    "genroku_chushingura": ("元禄忠臣蔵", "겐로쿠 주신구라 (47인의 낭인)", "The 47 Ronin (1941 film)", "元禄忠臣蔵",
+                            "The 47 Ronin 1941", "溝口健二, 1941年", JIDAI_NOTE),
+    "zangiku": ("残菊物語", "잔국 이야기 (메이지 시대 가부키 배우)", "The Story of the Last Chrysanthemums", "残菊物語",
+                "The Story of the Last Chrysanthemum 1939", "溝口健二, 1939年", JIDAI_NOTE),
+})
+JIDAI_FILMS = ["ninjo_kamifusen", "hyakuman_ryo", "kochiyama", "jitsuroku_chushingura", "genroku_chushingura",
+               "zangiku"]
 ANIME_FILMS = ["namakura", "kobutori", "gertie", "fantasmagorie", "little_nemo", "lusitania", "feline_follies",
                "superman_1941", "popeye_sindbad", "gulliver_1939", "prince_achmed"]
 FILM_LIST_SIZE = 12
@@ -263,6 +284,7 @@ def title_matches(title: str, names: list[str]) -> bool:
 
 class WikiClient:
     COMMONS = "https://commons.wikimedia.org/w/api.php"
+    retry_scale = 1.0        # 테스트에서 0 으로 (기다리지 않게)
 
     def __init__(self, http=None):
         from .production.visuals import _Client
@@ -317,10 +339,16 @@ class WikiClient:
         names 를 주면 파일 이름에 작품 제목 낱말이 모두 들어 있는 것만 (예: '달 세계 여행' 검색에
         NASA 달 탐사 중계 영상이 섞여 나오는 것을 막음)."""
         from .production.visuals import _strip_html, commons_license_ok
-        r = self.http.get(self.COMMONS, params={
-            "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
-            "gsrsearch": f"{query} filetype:video", "gsrlimit": 15, "prop": "videoinfo",
-            "viprop": "url|size|mime|extmetadata|derivatives"})
+        import time
+        for attempt in range(4):        # Commons 가 잠깐 막으면(429) 조금 기다렸다 다시
+            r = self.http.get(self.COMMONS, params={
+                "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
+                "gsrsearch": f"{query} filetype:video", "gsrlimit": 15, "prop": "videoinfo",
+                "viprop": "url|size|mime|extmetadata|derivatives"})
+            if r.status_code not in (429, 503) or attempt == 3:
+                break
+            ra = r.headers.get("retry-after", "")
+            time.sleep(min(int(ra) if ra.isdigit() else 10 * (attempt + 1), 60) * self.retry_scale)
         r.raise_for_status()
         out = []
         for p in r.json().get("query", {}).get("pages", {}).values():
@@ -336,7 +364,8 @@ class WikiClient:
                 continue
             derivs = [d for d in info.get("derivatives", []) if "video/" in d.get("type", "")
                       and 300 <= int(d.get("height") or 0) <= 480]
-            derivs.sort(key=lambda d: int(d.get("height") or 0))
+            # webm(vp9) 우선: 같은 영화라도 360p mov(mpeg4)가 480p webm 보다 2배쯤 큼 (3시간 영화 1.5GB vs 0.8GB)
+            derivs.sort(key=lambda d: ("webm" not in d.get("type", ""), int(d.get("height") or 0)))
             out.append({"url": derivs[0]["src"] if derivs else info["url"], "page": info.get("descriptionurl", ""),
                         "author": _strip_html(meta.get("Artist", {}).get("value", "")) or "unknown",
                         "license": lic, "source": "wikimedia_commons", "title": p.get("title", ""),

@@ -282,3 +282,53 @@ def test_old_anime_group_in_pool():
     from agent.classics import ANIME_FILMS, FILMS, film_names
     assert len(ANIME_FILMS) >= 10 and all(k in FILMS for k in ANIME_FILMS)
     assert all(film_names(FILMS[k]) for k in ANIME_FILMS)
+
+
+def test_jidai_group_in_pool():
+    from agent.classics import FILMS, JIDAI_FILMS, film_names, title_matches
+    assert len(JIDAI_FILMS) >= 5 and all(k in FILMS for k in JIDAI_FILMS)
+    assert all(film_names(FILMS[k]) for k in JIDAI_FILMS)
+    # Commons 실제 파일 이름이 작품 이름 확인을 통과해야 한다
+    files = {"ninjo_kamifusen": "File:Humanity and Paper Balloons (1937) by Sadao Yamanaka.webm",
+             "hyakuman_ryo": "File:The Million Ryo Pot (1935).webm",
+             "kochiyama": "File:Priest of Darkness (1936).webm",
+             "jitsuroku_chushingura": "File:Chūkon giretsu Jitsuroku Chūshingura (1928).webm",
+             "genroku_chushingura": "File:The 47 Ronin (1941).webm",
+             "zangiku": "File:The Story of the Last Chrysanthemum (1939) by Kenji Mizoguchi.webm"}
+    for k, f in files.items():
+        assert title_matches(f, film_names(FILMS[k])), k
+    assert not title_matches("File:Kurama Tengu (1942).webm", film_names(FILMS["genroku_chushingura"]))
+
+
+def test_commons_videos_retries_429():
+    from agent.classics import WikiClient
+
+    class R:
+        def __init__(self, code, data=None):
+            self.status_code, self._d, self.headers = code, data or {}, {"retry-after": "1"}
+
+        def json(self):
+            return self._d
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(self.status_code)
+
+    page = {"title": "File:The Million Ryo Pot (1935).webm", "videoinfo": [{
+        "url": "https://upload.wikimedia.org/x.webm", "duration": 5510, "size": 1,
+        "extmetadata": {"LicenseShortName": {"value": "Public domain"}}, "derivatives": [
+            {"src": "https://u/x.240p.vp9.webm", "type": 'video/webm; codecs="vp9, opus"', "height": 240},
+            {"src": "https://u/x.360p.mpeg4.mov", "type": 'video/quicktime; codecs="mp4v"', "height": 360},
+            {"src": "https://u/x.480p.vp9.webm", "type": 'video/webm; codecs="vp9, opus"', "height": 480}]}]}
+    calls = []
+
+    class H:
+        def get(self, url, params=None):
+            calls.append(1)
+            return R(429) if len(calls) == 1 else R(200, {"query": {"pages": {"1": page}}})
+
+    w = WikiClient.__new__(WikiClient)
+    w.http, w.retry_scale = H(), 0
+    vids = w.commons_videos("The Million Ryo Pot 1935", ["The Million Ryo Pot"])
+    assert len(calls) == 2 and vids and vids[0]["duration"] == 5510
+    assert vids[0]["url"].endswith("480p.vp9.webm")      # 큰 mov 대신 webm
