@@ -12,12 +12,17 @@
     <div class="brand">WBS 진척관리</div>
     <div class="file" id="fileName"></div>
     <div class="spacer"></div>
+    <span id="mode" class="mode"></span>
     <span id="editCount" class="badge"></span>
+    <button id="btnRefresh" class="btn ghost shared-only" title="공유 파일에서 다른 사람이 저장한 최신 내용 불러오기">최신 불러오기</button>
     <button id="btnUndo" class="btn ghost" title="되돌리기 (Ctrl+Z)" disabled>되돌리기</button>
     <button id="btnReset" class="btn ghost" title="모든 수정을 취소하고 원본으로" disabled>수정 취소</button>
-    <label class="btn" title="다른 xlsx 파일 열기 (끌어다 놓기도 가능)">엑셀 열기<input id="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
-    <button id="btnSave" class="btn primary" title="현재 내용을 원본과 같은 형태의 엑셀로 저장 (Ctrl+S)">엑셀 저장</button>
+    <button id="btnOpen" class="btn" title="공유 폴더의 xlsx 파일 열기 (끌어다 놓기도 가능)">엑셀 열기</button>
+    <input id="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    <button id="btnDownload" class="btn ghost" title="현재 내용을 새 엑셀 파일로 내려받기">사본 다운로드</button>
+    <button id="btnSave" class="btn primary" title="공유 파일로 연 경우 그 파일에 바로 저장, 아니면 다운로드 (Ctrl+S)">엑셀 저장</button>
   </header>
+  <div id="banner" class="banner">다른 사람이 공유 파일을 저장했습니다. <button id="bannerBtn" class="btn primary">최신 불러오기</button> <span>(내 수정은 그대로 유지됩니다)</span></div>
   <nav class="tabs" id="tabs" aria-label="시트"></nav>
   <div class="sheetbar" id="sheetbar"></div>
   <div class="fbar">
@@ -29,10 +34,12 @@
   <main class="wrap" id="wrap" tabindex="0"></main>
   <section class="landing">
     <h1>WBS 진척관리 엑셀 웹 편집기</h1>
-    <p>WBS 엑셀(xlsx) 파일을 열면 시트별 화면으로 보고 값을 수정할 수 있습니다.<br>
-    <b>엑셀 저장</b>을 누르면 서식·수식·차트가 그대로인 원본 형태의 엑셀로 저장됩니다.</p>
-    <button id="openBig" class="btn primary big">엑셀 파일 열기</button>
-    <p class="muted">또는 파일을 이 창에 끌어다 놓으세요. 파일은 브라우저 안에서만 처리되며 서버로 전송되지 않습니다.</p>
+    <p><b>공유 폴더(네트워크 드라이브)</b>에 있는 WBS 엑셀을 열면 여러 사람이 같은 파일을 보고 수정할 수 있습니다.<br>
+    <b>엑셀 저장</b>을 누르면 그 공유 파일에 바로 저장되며, 서식·수식·차트는 원본 그대로 유지됩니다.<br>
+    저장할 때 다른 사람이 먼저 저장한 내용은 지워지지 않고 합쳐집니다.</p>
+    <button id="openBig" class="btn primary big">공유 폴더의 엑셀 열기</button>
+    <button id="openRecent" class="btn big" hidden></button>
+    <p class="muted">인터넷 연결 없이 동작합니다. 공유 파일 직접 저장은 Edge·Chrome 브라우저에서 지원됩니다.</p>
   </section>
 </div>
 <div id="toast"></div>

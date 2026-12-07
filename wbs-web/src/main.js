@@ -23,12 +23,43 @@ function toast(msg, kind = '') {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => (t.className = ''), kind === 'error' ? 4000 : 2400);
 }
-const storageKey = () => `wbs-web:${S.fileName}:${S.bytes?.byteLength}`;
+const storageKey = () => `wbs-web2:${S.fileName}`;
 function persist() {
   try {
-    if (S.edits.size) localStorage.setItem(storageKey(), JSON.stringify([...S.edits]));
+    if (S.edits.size) localStorage.setItem(storageKey(), JSON.stringify(snapshotEdits()));
     else localStorage.removeItem(storageKey());
   } catch { /* 저장 공간 없음 */ }
+}
+// 내가 고친 셀 목록: 시트 이름 기준 (파일이 다시 읽혀도 적용 가능)
+function snapshotEdits() {
+  return [...S.edits].map(([key, v]) => {
+    const [si, k] = key.split(':').map(Number);
+    const sh = S.model.sheets[si];
+    const cell = sh.cells.get(k);
+    return { name: sh.name, k, v, orig: cell ? (cell.orig !== undefined ? cell.orig : cell.v) ?? null : null };
+  });
+}
+const sameVal = (a, b) => {
+  a = a ?? null; b = b ?? null;
+  if (a === '' ) a = null;
+  if (b === '') b = null;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  return a === b;
+};
+// 최신 파일 위에 내 수정 다시 적용 → 다른 사람이 같은 셀을 먼저 바꾼 경우 목록 반환
+function applySnapshot(snap) {
+  const conflicts = [];
+  for (const e of snap) {
+    const si = S.model.sheets.findIndex((x) => x.name === e.name);
+    if (si < 0) continue;
+    const cell = S.model.sheets[si].cells.get(e.k);
+    if (cell?.f != null) continue;
+    const latest = cell?.v ?? null;
+    if (!sameVal(latest, e.orig) && !sameVal(latest, e.v)) conflicts.push({ ...e, si, latest });
+    applyValue(`${si}:${e.k}`, e.v, false);
+  }
+  S.engine.invalidate();
+  return conflicts;
 }
 function xfOf(sh, r, c) {
   const cell = sh.cells.get(K(r, c));
@@ -64,9 +95,17 @@ function refRange(f, si) {
 }
 
 // ---------------------------------------------------------------- 불러오기
-async function openBytes(bytes, name) {
+async function openBytes(bytes, name, opts = {}) {
+  const { handle = null, lastModified = null, restore = true, keepView = false } = opts;
   try {
+    const prevSheet = keepView && S.model ? S.model.sheets[S.current]?.name : null;
+    const prevScroll = keepView ? { x: $('#wrap').scrollLeft, y: $('#wrap').scrollTop } : null;
+    const prevSel = keepView ? S.sel : null;
     const model = await loadWorkbook(JSZip, bytes);
+    S.handle = handle;
+    S.lastModified = lastModified;
+    S.view = null;
+    hideBanner();
     S.model = model;
     S.engine = new Engine(model.sheets);
     S.bytes = bytes;
@@ -74,24 +113,34 @@ async function openBytes(bytes, name) {
     S.edits = new Map();
     S.undo = [];
     S.sel = null;
-    S.filter = '';
-    S.outline = new Map();
+    if (!keepView) { S.filter = ''; S.outline = new Map(); }
     astCache.clear();
     buildCss();
     // 이전 작업 복원
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(storageKey()) || 'null'); } catch { saved = null; }
-    if (saved && saved.length && confirm(`저장하지 않은 수정 ${saved.length}건이 있습니다. 이어서 작업할까요?\n(취소를 누르면 원본으로 시작합니다)`)) {
-      for (const [k, v] of saved) applyValue(k, v, false);
+    if (restore) {
+      try { saved = JSON.parse(localStorage.getItem(storageKey()) || 'null'); } catch { saved = null; }
+      if (!Array.isArray(saved) || (saved.length && typeof saved[0] !== 'object')) saved = null;
+    }
+    let conflicts = [];
+    if (saved && saved.length && confirm(`이 파일에 저장하지 않은 내 수정 ${saved.length}건이 있습니다. 이어서 작업할까요?\n(취소를 누르면 파일 내용 그대로 시작합니다)`)) {
+      conflicts = applySnapshot(saved);
     } else if (saved) localStorage.removeItem(storageKey());
     $('#app').classList.add('loaded');
+    $('#app').classList.toggle('shared', !!handle);
     $('#fileName').textContent = name;
+    $('#mode').textContent = handle ? '공유 파일 직접 저장' : (window.showOpenFilePicker ? '저장 시 다운로드 (공유 파일은 [엑셀 열기]로 여세요)' : '저장 시 다운로드');
     const fromHash = sheetFromHash();
     const vis = model.sheets.findIndex((s) => s.state === 'visible');
-    S.current = fromHash ?? (model.sheets[model.activeTab]?.state === 'visible' ? model.activeTab : Math.max(0, vis));
+    const keepIdx = prevSheet ? model.sheets.findIndex((s) => s.name === prevSheet) : -1;
+    S.current = keepIdx >= 0 ? keepIdx : fromHash ?? (model.sheets[model.activeTab]?.state === 'visible' ? model.activeTab : Math.max(0, vis));
+    if (prevSel && keepIdx >= 0) S.sel = prevSel;
     renderTabs();
     renderSheet();
+    if (prevScroll) $('#wrap').scrollTo(prevScroll.x, prevScroll.y);
     updateEditCount();
+    if (conflicts.length) toast(`내 수정 중 ${conflicts.length}건은 그 사이 다른 사람도 고친 셀입니다. 저장하면 내 값으로 바뀝니다.`);
+    return true;
   } catch (e) {
     console.error(e);
     toast('파일을 읽지 못했습니다: ' + e.message, 'error');
@@ -109,6 +158,136 @@ async function openFile(file) {
   if (S.edits.size && !confirm('저장하지 않은 수정 내용이 있습니다. 다른 파일을 열까요?')) return;
   const buf = await file.arrayBuffer();
   await openBytes(buf, file.name);
+}
+
+// ---------------------------------------------------------------- 공유 폴더 파일 (File System Access API: Edge/Chrome)
+const canFS = typeof window.showOpenFilePicker === 'function';
+async function ensurePerm(h, mode) {
+  const o = { mode };
+  try {
+    if ((await h.queryPermission(o)) === 'granted') return true;
+    return (await h.requestPermission(o)) === 'granted';
+  } catch { return false; }
+}
+async function pickFile() {
+  if (!canFS) { $('#fileInput').click(); return; }
+  try {
+    const [h] = await window.showOpenFilePicker({
+      types: [{ description: 'Excel 통합 문서', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }],
+    });
+    await openHandle(h);
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('파일을 열지 못했습니다: ' + e.message, 'error');
+  }
+}
+async function openHandle(h) {
+  if (!/\.xlsx$/i.test(h.name)) { toast('xlsx 파일만 열 수 있습니다.', 'error'); return; }
+  if (S.edits.size && h !== S.handle && !confirm('저장하지 않은 수정 내용이 있습니다. 다른 파일을 열까요?')) return;
+  if (!(await ensurePerm(h, 'read'))) { toast('파일 읽기 권한이 없습니다.', 'error'); return; }
+  const f = await h.getFile();
+  const ok = await openBytes(await f.arrayBuffer(), f.name, { handle: h, lastModified: f.lastModified });
+  if (ok) kvSet('lastHandle', h);
+}
+// 공유 파일의 최신 내용을 다시 읽고 내 수정을 그 위에 다시 적용
+async function reloadLatest(file) {
+  const snap = snapshotEdits();
+  await openBytes(await file.arrayBuffer(), S.fileName, { handle: S.handle, lastModified: file.lastModified, restore: false, keepView: true });
+  const conflicts = applySnapshot(snap);
+  persist();
+  afterChange();
+  return conflicts;
+}
+async function refreshLatest() {
+  if (!S.handle) return;
+  if (!commitEdit(true)) return;
+  try {
+    const f = await S.handle.getFile();
+    const conflicts = await reloadLatest(f);
+    toast(conflicts.length ? `최신 내용을 불러왔습니다. 내 수정 중 ${conflicts.length}건은 다른 사람도 고친 셀입니다(내 값 유지 중).` : '최신 내용을 불러왔습니다.');
+  } catch (e) {
+    toast('파일을 다시 읽지 못했습니다: ' + e.message, 'error');
+  }
+}
+async function saveShared() {
+  if (!commitEdit(true)) return;
+  const h = S.handle;
+  const btn = $('#btnSave');
+  if (!(await ensurePerm(h, 'readwrite'))) { toast('파일 쓰기 권한이 없어 저장하지 못했습니다.', 'error'); return; }
+  btn.disabled = true;
+  btn.textContent = '저장 중…';
+  try {
+    // 1) 저장 직전 최신 파일 확인 — 그 사이 다른 사람이 저장했으면 그 위에 내 수정만 다시 적용
+    const f = await h.getFile();
+    let conflicts = [];
+    if (f.lastModified !== S.lastModified) conflicts = await reloadLatest(f);
+    if (conflicts.length) {
+      const list = conflicts.slice(0, 8).map((c) => `· ${c.name}!${numToCol(c.k % 16384)}${Math.floor(c.k / 16384)}: 다른 사람 값 [${showVal(c.latest)}] / 내 값 [${showVal(c.v)}]`).join('\n');
+      const mine = confirm(`그 사이 다른 사람이 같은 셀을 먼저 저장했습니다 (${conflicts.length}건).\n${list}${conflicts.length > 8 ? '\n…' : ''}\n\n[확인] 내 값으로 저장\n[취소] 이 셀들은 다른 사람 값을 유지하고 나머지만 저장`);
+      if (!mine) for (const c of conflicts) applyValue(`${c.si}:${c.k}`, c.latest, false);
+      S.engine.invalidate();
+    }
+    if (!S.edits.size) {
+      persist();
+      afterChange();
+      toast(f.lastModified !== S.lastModified || conflicts.length ? '최신 내용을 불러왔습니다. 저장할 내 수정은 없습니다.' : '저장할 수정 내용이 없습니다.');
+      return;
+    }
+    const n = S.edits.size;
+    const blob = await buildXlsx(JSZip, S.bytes, S.model, S.engine, S.edits);
+    // 2) 공유 파일에 덮어쓰기
+    const w = await h.createWritable();
+    await w.write(blob);
+    await w.close();
+    const nf = await h.getFile();
+    try { localStorage.removeItem(storageKey()); } catch { /* */ }
+    await openBytes(await blob.arrayBuffer(), S.fileName, { handle: h, lastModified: nf.lastModified, restore: false, keepView: true });
+    toast(`공유 파일에 저장했습니다 (수정 ${n}건).`);
+  } catch (e) {
+    console.error(e);
+    const locked = /NoModificationAllowed|InvalidState|NotReadable/.test(e.name);
+    toast(locked ? '다른 사람이 엑셀 프로그램으로 이 파일을 열어 두어 저장할 수 없습니다. 엑셀을 닫은 뒤 다시 저장하세요.' : '저장 실패: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '엑셀 저장';
+    updateEditCount();
+  }
+}
+function showVal(v) {
+  if (v === null || v === undefined || v === '') return '빈칸';
+  if (typeof v === 'number' && v > 40000 && v < 60000 && Number.isInteger(v)) return formatValue(v, 'yyyy-mm-dd');
+  return formatValue(v, 'General');
+}
+// 다른 사람이 저장했는지 주기적으로 확인
+function showBanner() { $('#banner').classList.add('on'); }
+function hideBanner() { $('#banner')?.classList.remove('on'); }
+async function watchFile() {
+  if (!S.handle || document.hidden || S.busy) return;
+  try {
+    const f = await S.handle.getFile();
+    if (S.lastModified && f.lastModified !== S.lastModified) {
+      if (!S.edits.size && !S.editing) {
+        S.busy = true;
+        await reloadLatest(f);
+        S.busy = false;
+        toast('다른 사람이 저장한 최신 내용으로 갱신했습니다.');
+      } else showBanner();
+    }
+  } catch { S.busy = false; }
+}
+// 최근 연 공유 파일 기억 (IndexedDB)
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('wbs-web', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function kvSet(k, v) {
+  try { const db = await idb(); await new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch { /* */ }
+}
+async function kvGet(k) {
+  try { const db = await idb(); return await new Promise((res) => { const t = db.transaction('kv'); const q = t.objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; }
 }
 
 // ---------------------------------------------------------------- 스타일 → CSS
@@ -1083,7 +1262,7 @@ function bind() {
     }
   });
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); S.handle ? saveShared() : save(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !S.editing && document.activeElement?.id !== 'fin' && document.activeElement?.id !== 'filter') { e.preventDefault(); undo(); }
   });
   const fin = $('#fin');
@@ -1091,27 +1270,46 @@ function bind() {
     if (e.key === 'Enter' && !fin.readOnly) { e.preventDefault(); setSelectedValue(fin.value); wrap.focus(); }
     if (e.key === 'Escape') { updateFormulaBar(); wrap.focus(); }
   });
-  $('#btnSave').addEventListener('click', save);
+  $('#btnSave').addEventListener('click', () => (S.handle ? saveShared() : save()));
+  $('#btnDownload').addEventListener('click', save);
+  $('#btnRefresh').addEventListener('click', refreshLatest);
+  $('#bannerBtn').addEventListener('click', refreshLatest);
+  $('#btnOpen').addEventListener('click', pickFile);
   $('#btnUndo').addEventListener('click', undo);
   $('#btnReset').addEventListener('click', () => {
     if (!S.edits.size || !confirm(`수정한 ${S.edits.size}건을 모두 취소하고 원본으로 되돌릴까요?`)) return;
     try { localStorage.removeItem(storageKey()); } catch { /* */ }
-    openBytes(S.bytes, S.fileName);
+    openBytes(S.bytes, S.fileName, { handle: S.handle, lastModified: S.lastModified, restore: false, keepView: true });
   });
   const input = $('#fileInput');
   input.addEventListener('change', () => { openFile(input.files[0]); input.value = ''; });
-  $('#openBig')?.addEventListener('click', () => input.click());
+  $('#openBig')?.addEventListener('click', pickFile);
+  $('#openRecent')?.addEventListener('click', async () => { const h = await kvGet('lastHandle'); if (h) openHandle(h); });
   let dragN = 0;
   window.addEventListener('dragenter', (e) => { e.preventDefault(); dragN++; document.body.classList.add('dragging'); });
   window.addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; document.body.classList.remove('dragging'); } });
   window.addEventListener('dragover', (e) => e.preventDefault());
-  window.addEventListener('drop', (e) => { e.preventDefault(); dragN = 0; document.body.classList.remove('dragging'); openFile(e.dataTransfer.files[0]); });
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragN = 0;
+    document.body.classList.remove('dragging');
+    const file = e.dataTransfer.files[0];
+    const item = [...e.dataTransfer.items].find((i) => i.kind === 'file');
+    const hp = item && item.getAsFileSystemHandle ? item.getAsFileSystemHandle() : null;
+    if (hp) hp.then((h) => (h && h.kind === 'file' ? openHandle(h) : openFile(file))).catch(() => openFile(file));
+    else openFile(file);
+  });
+  setInterval(watchFile, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) watchFile(); });
   window.addEventListener('beforeunload', (e) => { if (S.edits.size) { e.preventDefault(); e.returnValue = ''; } });
   let rt;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => S.model && renderSheet(), 200); });
 }
 
 bind();
+kvGet('lastHandle').then((h) => {
+  if (h && h.name && $('#openRecent')) { $('#openRecent').textContent = `최근 파일 다시 열기: ${h.name}`; $('#openRecent').hidden = false; }
+});
 const tpl = window.__WBS_TEMPLATE__;
 if (tpl && tpl.data) {
   const bin = atob(tpl.data);
@@ -1120,4 +1318,4 @@ if (tpl && tpl.data) {
   openBytes(bytes.buffer, tpl.name || 'WBS.xlsx');
 }
 // 디버그/테스트용
-window.__wbs = { S, save, buildXlsx, serialToDate };
+window.__wbs = { S, save, saveShared, openHandle, refreshLatest, watchFile, buildXlsx, serialToDate };
