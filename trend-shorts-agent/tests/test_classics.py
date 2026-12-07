@@ -332,3 +332,75 @@ def test_commons_videos_retries_429():
     vids = w.commons_videos("The Million Ryo Pot 1935", ["The Million Ryo Pot"])
     assert len(calls) == 2 and vids and vids[0]["duration"] == 5510
     assert vids[0]["url"].endswith("480p.vp9.webm")      # 큰 mov 대신 webm
+
+
+class LoopLLM(FakeLLM):
+    def complete_json(self, prompt, **kw):
+        if "반복 루프 쇼츠 규칙" in prompt:
+            self.prompt = prompt
+            narr = ["なぜ男は観客に銃を向けるのでしょう？", "この映画は1903年に作られました。", "当時の観客は本物だと思ったそうです。",
+                    "答えは、驚かせるためです。"]
+            data = {"title": "観客を撃つ男の謎", "title_ko": "관객을 쏘는 남자의 비밀", "summary_ko": "요약",
+                    "hashtags": ["#映画"], "question": "なぜ観客を撃つ？", "answer": "驚かせるため",
+                    "scenes": [{"idx": i, "narration": n, "on_screen_text": "消える文字", "focus_x": .5, "focus_y": .5,
+                                "zoom": 1 if i in (1, 4) else 2, "position": .6 if i in (1, 4) else i / 5,
+                                "visual_reason": f"장면{i}"} for i, n in enumerate(narr, 1)]}
+            return data, LLMResult(text=json.dumps(data))
+        return super().complete_json(prompt, **kw)
+
+
+def _frame(path, t, size=(108, 192)):
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1", "-s",
+                          f"{size[0]}x{size[1]}", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         capture_output=True, check=True).stdout
+    return Image.frombytes("L", size, raw)
+
+
+@pytest.mark.slow
+def test_loop_short_film_seamless(settings, monkeypatch, film_bytes):
+    """🔁 루프: 0초에 실제 장면 · 질문 한 줄 · 구독 문구 없음 · 30초 이하 · 끝 화면이 첫 화면으로 이어짐."""
+    from pathlib import Path
+
+    from PIL import ImageChops, ImageStat
+
+    from agent.pipeline import produce
+    llm = LoopLLM()
+    monkeypatch.setattr("agent.context.RunContext.llm", llm)
+    settings.production.tts_provider = "dummy"
+    res = make_classic("film", "trip_moon", "ja", settings=settings, loop=True,
+                       wiki=WikiClient(httpx.Client(transport=wiki_transport(film_bytes))))
+    assert res["format"] == "loop" and res["question"] == "なぜ観客を撃つ？"
+    assert "질문 하나, 답 하나만" in llm.prompt and "2초" in llm.prompt
+    j = session_scope(settings.db_url).get(Script, res["script_id"]).json
+    assert j["loop"]["question"] == "なぜ観客を撃つ？" and not j["edit"]["transitions"]
+    assert j["scenes"][-1]["narration"] == "答えは、驚かせるためです。"             # 구독 부탁이 붙지 않음
+    assert all(sc["on_screen_text"] == "" for sc in j["scenes"])
+    first, last = j["scenes"][0]["fixed_visual"], j["scenes"][-1]["fixed_visual"]
+    assert abs(last["clip_start"] + last["shots"][0][1] - first["clip_start"]) < 0.05   # 끝 구간 → 첫 구간 바로 이어짐
+    assert len(first["shots"]) == 1 and last["loop_into_first"]
+    prod = produce(res["script_id"], settings=settings)
+    assert prod.status == "produced", prod.error
+    assert prod.duration <= 30
+    meta = json.loads((Path(prod.video_path).parent / "meta.json").read_text(encoding="utf-8"))
+    assert meta["style"] == "loop" and meta["loop"]["question"]
+    f0 = _frame(prod.video_path, 0.05)
+    top, mid, bottom = f0.crop((0, 0, 108, 28)), f0.crop((0, 40, 108, 150)), f0.crop((0, 166, 108, 192))
+    assert ImageStat.Stat(mid).stddev[0] > 20              # 0초부터 영화 장면이 화면 대부분
+    assert ImageStat.Stat(top).extrema[0][1] > 150         # 위에 질문 글자
+    assert ImageStat.Stat(bottom).extrema[0][1] < 40       # 아래는 비어 있음 (자막 없음)
+    # 마지막 화면 ≈ 첫 화면 (반복 재생 이음매), 가운데 화면과는 다름
+    end = _frame(prod.video_path, prod.duration - 0.06)
+    seam = ImageStat.Stat(ImageChops.difference(end.crop((0, 40, 108, 150)), mid)).mean[0]
+    other = ImageStat.Stat(ImageChops.difference(_frame(prod.video_path, prod.duration / 2).crop((0, 40, 108, 150)),
+                                                 mid)).mean[0]
+    assert seam < other
+
+
+def test_loop_art_ends_on_whole_painting(settings, monkeypatch):
+    monkeypatch.setattr("agent.context.RunContext.llm", LoopLLM())
+    res = make_classic("art", "starry_night", "ja", settings=settings, loop=True, produce_now=False,
+                       wiki=WikiClient(httpx.Client(transport=wiki_transport())))
+    j = session_scope(settings.db_url).get(Script, res["script_id"]).json
+    first = Image.open(j["scenes"][0]["fixed_visual"]["path"])
+    last = Image.open(j["scenes"][-1]["fixed_visual"]["path"])
+    assert first.size == (720, 880) and first.tobytes() == last.tobytes()   # 끝 = 처음 (그림 전체)

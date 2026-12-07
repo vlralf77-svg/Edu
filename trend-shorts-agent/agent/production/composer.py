@@ -43,20 +43,36 @@ def _style_chain(w: int, h: int, style: str, cartoonize: bool) -> str:
 
 
 def render_frame_scene(media: Path, background: Path, duration: float, out: Path, idx: int,
-                       size: tuple[int, int], fps: int, kind: str, top: Path | None = None) -> None:
-    """액자형: 불투명 배경 PNG 위, 가운데 16:9 자리에 영상·사진을 끼워 넣음 (살짝 줌/팬)."""
+                       size: tuple[int, int], fps: int, kind: str, top: Path | None = None,
+                       band: tuple[int, int] | None = None, align_end: bool = False, zoom: bool = True) -> None:
+    """액자형: 불투명 배경 PNG 위, 가운데 16:9 자리에 영상·사진을 끼워 넣음 (살짝 줌/팬).
+    band: (y, 높이) 영상 자리 (🔁 루프 쇼츠는 화면 대부분). align_end: 클립의 **끝** 부분을 씀
+    (루프 마지막 장면이 첫 장면 바로 앞에서 끝나게). zoom=False: 줌 없이 (루프 이음매가 튀지 않게)."""
     from .visuals import FRAME_BAND_H, FRAME_BAND_Y
     w, h = size
     sy = h / 1920
-    bw, bh, by = w, int(FRAME_BAND_H * sy) // 2 * 2, int(FRAME_BAND_Y * sy)
+    if band:
+        by, bh = band[0], band[1] // 2 * 2
+    else:
+        bh, by = int(FRAME_BAND_H * sy) // 2 * 2, int(FRAME_BAND_Y * sy)
+    bw = w
     n = max(int(round(duration * fps)), 1)
     if kind == "video":
-        media_chain = (f"[0:v]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps},"
-                       f"scale=w='{bw}*(1+0.05*t/{max(duration, 0.1):.3f})':h=-2:eval=frame,crop={bw}:{bh},setsar=1[m]")
-        inputs = ["-stream_loop", "-1", "-i", str(media)]
+        z = (f",scale=w='{bw}*(1+0.05*t/{max(duration, 0.1):.3f})':h=-2:eval=frame,crop={bw}:{bh}" if zoom else "")
+        # 루프 쇼츠: 짧은 클립을 처음부터 되풀이하지 않고 마지막 화면을 잠깐 유지
+        pad = f",tpad=stop_mode=clone:stop_duration={duration:.3f}" if band else ""
+        media_chain = (f"[0:v]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},fps={fps}"
+                       f"{pad}{z},setsar=1[m]")
+        if align_end:   # 끝에서 duration 초 앞부터 (클립이 더 짧으면 처음부터 + 마지막 화면 유지)
+            src_len = probe_duration(media)
+            inputs = ["-ss", f"{max(src_len - duration, 0):.3f}", "-i", str(media)]
+        else:
+            inputs = ["-i", str(media)] if band else ["-stream_loop", "-1", "-i", str(media)]
     else:
         sw, sh = int(bw * 1.5) // 2 * 2, int(bh * 1.5) // 2 * 2
         z = f"1+0.08*on/{n}" if idx % 2 == 0 else f"1.08-0.08*on/{n}"
+        if band:   # 🔁 루프: 마지막 장면은 줌아웃해 1.0 에서 끝나고, 첫 장면은 1.0 에서 줌인 시작 → 이음매가 매끄럽게
+            z = f"1.08-0.08*on/{n}" if align_end else f"1+0.08*on/{n}"
         media_chain = (f"[0:v]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
                        f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={bw}x{bh}:fps={fps},setsar=1[m]")
         inputs = ["-loop", "1", "-i", str(media)]
@@ -70,11 +86,23 @@ def render_frame_scene(media: Path, background: Path, duration: float, out: Path
                 "-frames:v", str(n), "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(out)])
 
 
+def probe_duration(path: Path) -> float:
+    from ..tools import run_text, tool
+    out = run_text([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+                   check=True).stdout
+    try:
+        return float(json.loads(out)["format"]["duration"])
+    except (KeyError, ValueError, TypeError):
+        return 0.0
+
+
 def render_scene(image: Path, overlay: Path, duration: float, out: Path, idx: int,
                  size: tuple[int, int] = (1080, 1920), fps: int = 30, kind: str = "image",
-                 style: str = "classic", cartoonize: bool = False, top: Path | None = None) -> None:
-    if style == "frame":
-        render_frame_scene(image, overlay, duration, out, idx, size, fps, kind, top)
+                 style: str = "classic", cartoonize: bool = False, top: Path | None = None,
+                 band: tuple[int, int] | None = None, align_end: bool = False) -> None:
+    if style == "frame" or band:
+        render_frame_scene(image, overlay, duration, out, idx, size, fps, kind, top, band=band,
+                           align_end=align_end, zoom=not band)
         return
     w, h = size
     n = max(int(round(duration * fps)), 1)

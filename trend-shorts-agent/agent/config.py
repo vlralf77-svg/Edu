@@ -90,6 +90,9 @@ class ScriptCfg(BaseModel):
     # ⚡ 결과 먼저 쇼츠: 0초에 결과 → 의심🤔 → 증거 → 비밀🤫 → 댓글 질문💬, 짧게(hook_seconds), 강조어 색 자막·이모지 화면·빨간 화살표
     hook_mode: bool = False
     hook_seconds: int = 25
+    # 🔁 반복 루프 쇼츠 (명화·고전 영화·시대극): 0초 실제 장면 · 질문 하나·답 하나 · 답은 끝 2초 · 끝→처음 이어짐
+    loop_seconds: int = 25
+    loop_subtitles: bool = False   # 루프 쇼츠에 자막 넣기 (기본: 화면 글자는 질문 한 줄뿐)
 
 
 class ProductionCfg(BaseModel):

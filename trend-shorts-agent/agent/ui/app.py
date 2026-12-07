@@ -157,11 +157,16 @@ if page == PAGES[0]:
     creview = st.checkbox("렌더 전에 대본·장면 확인하기 (✅ 후보 검토에서 승인 후 제작)", key="cl_review",
                           help="편집 기준의 '렌더 전 승인' 단계. 끄면 바로 영상까지 만듭니다")
     rv = ["--review"] if creview else []
-    if st.checkbox("⚡ 결과 먼저 쇼츠로 (25초 안팎 · 0초에 결과 · 이모지 화면 · 색 자막 · 댓글 질문)", key="cl_hook",
-                   value=settings.script.hook_mode):
-        rv.append("--hook")
-    else:
-        rv.append("--no-hook")
+    CL_FORMATS = {
+        "loop": "🔁 반복 루프 (20~30초 · 0초에 실제 장면 · 질문 한 줄 · 답은 끝 2초 · 끝이 처음으로 이어짐)",
+        "ab": "🆚 A/B 실험: 같은 작품으로 📺 기본(약 56초) + 🔁 루프(25초) 두 편",
+        "standard": "📺 기본 (약 56초 해설)",
+        "hook": "⚡ 결과 먼저 (25초 · 이모지 화면 · 색 자막 · 댓글 질문)",
+    }
+    cfmt = st.radio("영상 형식", list(CL_FORMATS), key="cl_format", format_func=CL_FORMATS.get,
+                    help="계속 시청 비율 비교: 🆚 A/B 로 두 편을 올리고 YouTube 스튜디오에서 '계속 시청' 비율을 비교하세요. "
+                         "25초 루프가 50% 를 넘으면 그 형식으로 가는 게 좋아요")
+    rv += {"loop": ["--loop"], "ab": ["--ab"], "standard": ["--no-hook"], "hook": ["--hook"]}[cfmt]
     art = cl1.selectbox("🎨 명화", [""] + list(ARTWORKS), key="cl_art",
                         format_func=lambda k: "🎲 추천 (아직 안 만든 그림)" if not k else clabel("art", k))
     if cl1.button("🎨 명화 하이라이트 만들기", use_container_width=True):

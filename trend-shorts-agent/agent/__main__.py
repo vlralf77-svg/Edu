@@ -81,19 +81,27 @@ def classic(kind: str = typer.Argument("art", help="art(명화) | film(고전 �
             work: str = typer.Option("", "--work", help="작품 키 (비우면 추천: 아직 안 만든 작품)"),
             lang: str = typer.Option("ja", "--lang", help="ja(일본어) | ko(한국어)"),
             review: bool = typer.Option(False, "--review", help="바로 만들지 않고 검토 대기로"),
-            hook: bool = typer.Option(None, "--hook/--no-hook", help="⚡ 결과 먼저 쇼츠 (비우면 설정값)")):
+            hook: bool = typer.Option(None, "--hook/--no-hook", help="⚡ 결과 먼저 쇼츠 (비우면 설정값)"),
+            loop: bool = typer.Option(False, "--loop", help="🔁 반복 루프 쇼츠 (20~30초 · 질문 하나 · 답은 끝 2초)"),
+            ab: bool = typer.Option(False, "--ab", help="🆚 같은 작품으로 기본(약 56초) + 🔁 루프(25초) 두 버전")):
     """🎨 명화 · 🎬 고전 영화 하이라이트 (퍼블릭 도메인 작품 + 위키백과 해설)"""
     from .classics import make_classic
     from .pipeline import produce as _p
-    res = make_classic(kind, work, lang, produce_now=not review, hook=hook)
-    typer.echo(f"{res['work']} → 대본: {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초")
-    if res.get("note"):
-        typer.echo(f"⚠️ 저작권 참고: {res['note']}")
-    if res["approved"]:
-        p = _p(res["script_id"])
-        typer.echo(f"제작 {p.status}: {p.video_path or p.error}")
-    else:
-        typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요." + (f" (⚠️ {', '.join(res['flags'])})" if res["flags"] else ""))
+    versions = [dict(hook=False, loop=False), dict(loop=True)] if ab else [dict(hook=hook, loop=loop)]
+    for opts in versions:
+        res = make_classic(kind, work, lang, produce_now=not review, **opts)
+        work = res.get("key", work)       # 🆚 두 번째 버전도 같은 작품으로
+        fmt = {"loop": "🔁 루프", "hook": "⚡ 결과 먼저", "standard": "📺 기본"}.get(res.get("format", ""), "")
+        typer.echo(f"{fmt} {res['work']} → 대본: {res['title']} ({res.get('title_ko', '')}) · {res['seconds']:.0f}초")
+        if res.get("question"):
+            typer.echo(f"   화면 질문: {res['question']}")
+        if res.get("note"):
+            typer.echo(f"⚠️ 저작권 참고: {res['note']}")
+        if res["approved"]:
+            p = _p(res["script_id"])
+            typer.echo(f"제작 {p.status}: {p.video_path or p.error}")
+        else:
+            typer.echo("✅ 후보 검토에서 확인·승인 후 제작하세요." + (f" (⚠️ {', '.join(res['flags'])})" if res["flags"] else ""))
 
 
 @app.command("anime-plan")

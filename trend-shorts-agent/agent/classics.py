@@ -471,9 +471,10 @@ def keyframe_times(film: Path) -> list[float]:
     return sorted({round(float(t), 2) for t in re.findall(r"pts_time:([\d.]+)", proc.stderr or "")})
 
 
-def pick_starts(positions: list[float], lengths: list[float], duration: float, cuts: list[float]) -> list[float]:
-    """AI 가 고른 위치(0~1)에 가장 가까운 장면 전환점에서 시작, 서로 겹치지 않게."""
-    lo, out, used = duration * 0.03, [], []
+def pick_starts(positions: list[float], lengths: list[float], duration: float, cuts: list[float],
+                taken: list[tuple] = ()) -> list[float]:
+    """AI 가 고른 위치(0~1)에 가장 가까운 장면 전환점에서 시작, 서로 겹치지 않게. taken: 이미 쓴 구간."""
+    lo, out, used = duration * 0.03, [], list(taken)
     for p, L in zip(positions, lengths):
         hi = max(lo, duration - L - duration * 0.02)
         want = min(max(p * duration, lo), hi)
@@ -526,28 +527,34 @@ def plan_shots(start: float, length: float, cuts: list[float], duration: float, 
     return shots
 
 
-def _fit_chain(size: tuple[int, int]) -> tuple[str, int, int]:
+def _fit_chain(size: tuple[int, int], fill: bool = False) -> tuple[str, int, int]:
+    """fill: 흐린 배경 없이 자리를 꽉 채우게 잘라냄 (🔁 루프 쇼츠: 화면 대부분이 영화 장면)."""
+    if fill:   # 이미 가벼운 크기로 받음
+        w, h = size[0] // 2 * 2, size[1] // 2 * 2
+        return (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,format=yuv420p",
+                w, h)
     w, h = size[0] * 2 // 3 // 2 * 2, size[1] * 2 // 3 // 2 * 2   # 1280x720 / 720x1280 로 가볍게
     return (f"split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20[bg];"
             f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,"
             f"fps=30,format=yuv420p"), w, h
 
 
-def cut_clip(film: Path, start: float, length: float, out: Path, size: tuple[int, int]) -> Path:
-    """구간 자르기 + 화면 비율에 맞게 (남는 곳은 흐린 배경), 원래 소리 제거."""
+def cut_clip(film: Path, start: float, length: float, out: Path, size: tuple[int, int], fill: bool = False) -> Path:
+    """구간 자르기 + 화면 비율에 맞게 (남는 곳은 흐린 배경, fill 이면 꽉 채워 자름), 원래 소리 제거."""
     from .production.composer import run_ffmpeg
-    chain, _, _ = _fit_chain(size)
+    chain, _, _ = _fit_chain(size, fill)
     run_ffmpeg(["-ss", f"{start:.2f}", "-i", str(film), "-t", f"{length:.2f}", "-filter_complex", f"[0:v]{chain}[v]",
                 "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(out)])
     return out
 
 
-def cut_scene(film: Path, shots: list[tuple], out: Path, size: tuple[int, int], intro: bool = False) -> dict:
+def cut_scene(film: Path, shots: list[tuple], out: Path, size: tuple[int, int], intro: bool = False,
+              fill: bool = False) -> dict:
     """샷 여러 개를 한 장면 클립으로. 본문은 컷, 인트로는 서로 다른 전환."""
     from .production.composer import run_ffmpeg
-    chain, _, _ = _fit_chain(size)
+    chain, _, _ = _fit_chain(size, fill)
     if len(shots) == 1:
-        cut_clip(film, shots[0][0], shots[0][1], out, size)
+        cut_clip(film, shots[0][0], shots[0][1], out, size, fill)
         return {"shots": shots, "transitions": []}
     d = INTRO_XFADE if intro else 0
     args, fc = [], []
@@ -571,10 +578,42 @@ def cut_scene(film: Path, shots: list[tuple], out: Path, size: tuple[int, int], 
     return {"shots": shots, "transitions": trans}
 
 
+def loop_film_scenes(film: Path, scenes: list[dict], lengths: list[float], duration: float, cuts: list[float],
+                     work: Path, size: tuple[int, int], meta: dict) -> list[dict]:
+    """🔁 루프 쇼츠 영화 장면: 1번 = 가장 강렬한 장면부터 한 번에 이어서 (0초에 실제 장면),
+    마지막 = 1번 바로 앞 구간 (끝 화면이 그대로 첫 화면으로 이어져 반복 재생이 붙음), 가운데 = 단서 대목 몽타주.
+    마지막 장면은 producer 가 클립의 **끝** 부분을 쓰므로 1번 시작 시각에서 정확히 끝난다."""
+    n = len(scenes)
+    first_len, last_len = lengths[0], lengths[-1]
+    # 1번 시작 = AI 가 고른 위치에 가장 가까운 장면 전환점 (0초가 정확히 그 샷의 시작)
+    want = float(scenes[0].get("position") or 0.5) * duration
+    lo, hi = min(last_len, duration), max(duration - 1.0, last_len)
+    cands = [c for c in cuts if lo <= c <= hi and abs(c - want) <= max(duration * 0.08, 5)]
+    s1 = round(min(cands, key=lambda c: abs(c - want)) if cands else min(max(want, lo), hi), 2)
+    s0 = round(max(s1 - last_len, 0), 2)
+    last_len = s1 - s0
+    first_len = max(min(first_len, duration - s1), 1.0)
+    starts = [s0] + pick_starts([float(sc.get("position") or i / n) for i, sc in enumerate(scenes[1:-1], 1)],
+                                [L * 1.9 for L in lengths[1:-1]], duration, cuts, taken=[(s0, s1 + first_len)])
+    out = [None] * n
+    cut_clip(film, s1, first_len, work / "scene_01.mp4", size, fill=True)
+    out[0] = {**meta, "kind": "video", "path": str(work / "scene_01.mp4"), "clip_start": s1,
+              "shots": [(s1, first_len)], "inner_transitions": []}
+    for i in range(1, n - 1):
+        shots = plan_shots(starts[i], lengths[i], cuts, duration)
+        info = cut_scene(film, shots, work / f"scene_{i + 1:02d}.mp4", size, fill=True)
+        out[i] = {**meta, "kind": "video", "path": str(work / f"scene_{i + 1:02d}.mp4"), "clip_start": starts[i],
+                  "shots": info["shots"], "inner_transitions": info["transitions"]}
+    cut_clip(film, s0, last_len, work / f"scene_{n:02d}.mp4", size, fill=True)
+    out[-1] = {**meta, "kind": "video", "path": str(work / f"scene_{n:02d}.mp4"), "clip_start": s0,
+               "shots": [(s0, last_len)], "inner_transitions": [], "loop_into_first": True}
+    return out
+
+
 # ---------------------------------------------------------------- 대본
 def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: int, n_scenes: int = 6,
-         hook_seconds: int = 0) -> dict:
-    """hook_seconds > 0 이면 ⚡ 결과 먼저 쇼츠 규칙으로."""
+         hook_seconds: int = 0, loop_settings=None) -> dict:
+    """hook_seconds > 0 이면 ⚡ 결과 먼저 쇼츠 규칙으로, loop_settings 를 주면 🔁 반복 루프 쇼츠 규칙으로."""
     w = catalog(kind)[key]
     info = "\n\n".join(f"[위키백과 {p['lang']}: {p['title']}] {p['url']}\n{p['text'][:3500]}" for p in pages)
     prompt = load_prompt(
@@ -590,6 +629,11 @@ def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: i
                     "focus_x·focus_y 0.5, zoom 1"),
         tone="です・ます調" if lang == "ja" else "해요체(~해요, ~이에요)")
     schema = PLAN_SCHEMA
+    if loop_settings is not None:
+        from . import loop as LP
+        prompt += LP.rules(kind, lang, loop_settings, target_chars)
+        data, _ = llm.complete_json(prompt, schema=LP.extend_schema(PLAN_SCHEMA))
+        return LP.finish(data, loop_settings)
     if hook_seconds:
         from . import hook as H
         prompt += H.rules(lang, hook_seconds, target_chars)
@@ -602,8 +646,9 @@ def plan(llm, kind: str, key: str, pages: list[dict], lang: str, target_chars: i
 
 
 def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=None, wiki: WikiClient | None = None,
-                 produce_now: bool = True, llm=None, hook: bool | None = None) -> dict:
-    """작품 하나로 하이라이트 대본을 만들고(바로 제작 또는 검토 대기) 결과 dict 반환."""
+                 produce_now: bool = True, llm=None, hook: bool | None = None, loop: bool = False) -> dict:
+    """작품 하나로 하이라이트 대본을 만들고(바로 제작 또는 검토 대기) 결과 dict 반환.
+    loop: 🔁 반복 루프 쇼츠 (20~30초 · 0초 실제 장면 · 질문 하나·답은 끝 2초 · 끝→처음 이어짐 · 질문 한 줄 템플릿)"""
     from PIL import Image
     from .config import get_settings
     from .context import RunContext
@@ -629,8 +674,14 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
         work = ctx.run_dir / "classics" / key
         work.mkdir(parents=True, exist_ok=True)
         size = target_size(s.production.style)
-        hook = s.script.hook_mode if hook is None else hook   # ⚡ 결과 먼저 쇼츠
-        if hook:
+        hook = False if loop else (s.script.hook_mode if hook is None else hook)   # ⚡ 결과 먼저 쇼츠
+        if loop:
+            from . import loop as LP
+            size = LP.media_size(tuple(s.production.resolution))
+            target = LP.target_chars(s)
+            data = plan(ctx.llm, kind, key, pages, lang, target, n_scenes=LP.scene_count(s.script.loop_seconds),
+                        loop_settings=s)
+        elif hook:
             from . import hook as H
             target = H.target_chars(s)
             data = plan(ctx.llm, kind, key, pages, lang, target, n_scenes=7, hook_seconds=s.script.hook_seconds)
@@ -652,7 +703,8 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
             img = Image.open(src)
             for i, sc in enumerate(scenes, 1):
                 out = work / f"scene_{i:02d}.jpg"
-                z = 1.0 if i == 1 else min(max(float(sc.get("zoom") or 2), 1.0), 3.2)
+                full = i == 1 or (loop and i == len(scenes))   # 🔁 루프: 끝 장면도 그림 전체 → 첫 장면으로 이어짐
+                z = 1.0 if full else min(max(float(sc.get("zoom") or 2), 1.0), 3.2)
                 crop_focus(img, float(sc.get("focus_x", .5)), float(sc.get("focus_y", .5)), z, size).save(out,
                                                                                                          quality=92)
                 visuals.append({**info, "kind": "image", "path": str(out)})
@@ -690,15 +742,19 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
             except Exception:  # noqa: BLE001
                 dur = v["duration"]
             cuts = keyframe_times(film)
-            # 샷을 건너뛰며 쓰므로 장면이 차지하는 영화 구간은 길이의 약 2배
-            starts = pick_starts([float(sc.get("position") or i / len(scenes)) for i, sc in enumerate(scenes)],
-                                 [L * 1.9 for L in lengths], dur, cuts)
-            for i, (st_, L) in enumerate(zip(starts, lengths), 1):
-                shots = plan_shots(st_, L, cuts, dur, intro=i == 1)
-                info = cut_scene(film, shots, work / f"scene_{i:02d}.mp4", size, intro=i == 1)
-                visuals.append({**{k: v[k] for k in ("url", "page", "author", "license", "source", "title")},
-                                "kind": "video", "path": str(work / f"scene_{i:02d}.mp4"), "clip_start": st_,
-                                "shots": info["shots"], "inner_transitions": info["transitions"]})
+            meta_v = {k: v[k] for k in ("url", "page", "author", "license", "source", "title")}
+            if loop and len(scenes) >= 2:
+                visuals = loop_film_scenes(film, scenes, lengths, dur, cuts, work, size, meta_v)
+            else:
+                # 샷을 건너뛰며 쓰므로 장면이 차지하는 영화 구간은 길이의 약 2배
+                starts = pick_starts([float(sc.get("position") or i / len(scenes)) for i, sc in enumerate(scenes)],
+                                     [L * 1.9 for L in lengths], dur, cuts)
+                for i, (st_, L) in enumerate(zip(starts, lengths), 1):
+                    shots = plan_shots(st_, L, cuts, dur, intro=i == 1)
+                    info = cut_scene(film, shots, work / f"scene_{i:02d}.mp4", size, intro=i == 1)
+                    visuals.append({**meta_v, "kind": "video", "path": str(work / f"scene_{i:02d}.mp4"),
+                                    "clip_start": st_, "shots": info["shots"],
+                                    "inner_transitions": info["transitions"]})
         sources = [p["url"] for p in pages]
         research = {"sources": [{"url": p["url"], "title": p["title"], "publisher": "Wikipedia",
                                  "published_date": "", "facts": []} for p in pages],
@@ -718,6 +774,11 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
                            "notes": True}}
         if hook:
             script["hook"] = True
+        if loop:
+            from . import loop as LP
+            script["loop"] = {"question": data.get("question", ""), "answer": data.get("answer", "")}
+            script["edit"] = LP.edit_settings()
+            script["risk_notes"] = "🔁 반복 루프 쇼츠 · " + script["risk_notes"]
         topic_key = f"classic-{kind}-{key}"
         script = normalize_script(script, topic_key, s.script.chars_per_second, set(sources))
         from .writing.script_writer import ensure_cta
@@ -738,4 +799,5 @@ def make_classic(kind: str = "art", key: str = "", lang: str = "ja", settings=No
         ctx.session.commit()
         return {"run": name, "script_id": row.id, "title": script["title"], "title_ko": script["title_ko"],
                 "work": label(kind, key), "seconds": script["estimated_seconds"], "approved": go, "flags": flags,
-                "note": w[-1] if kind == "film" else ""}
+                "note": w[-1] if kind == "film" else "", "key": key, "format": "loop" if loop else
+                ("hook" if hook else "standard"), "question": data.get("question", "") if loop else ""}

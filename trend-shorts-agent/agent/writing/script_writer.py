@@ -106,7 +106,7 @@ def cta_instruction(sc) -> str:
 
 def ensure_cta(script: dict, sc) -> dict:
     """AI 가 빼먹었으면 마지막 장면에 행동 유도 문장을 붙인다 (⚡ 결과 먼저 쇼츠는 댓글 질문으로 끝나므로 붙이지 않음)."""
-    if sc.cta_style == "none" or not script.get("scenes") or script.get("hook"):
+    if sc.cta_style == "none" or not script.get("scenes") or script.get("hook") or script.get("loop"):
         return script
     last = script["scenes"][-1]
     n = last.get("narration", "")

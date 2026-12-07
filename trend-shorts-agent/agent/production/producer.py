@@ -315,6 +315,13 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         else:
             log.info("기사 사진 없음: %s", photo_reason)
         hook = bool(script.get("hook"))   # ⚡ 결과 먼저 쇼츠
+        loop = script.get("loop") or {}    # 🔁 반복 루프 쇼츠: 템플릿 하나 (위 질문 한 줄 + 화면 대부분 장면)
+        loop_band = None
+        if loop:
+            from .. import loop as L
+            loop_band = L.band(size)
+            loop_bg = work / "loop_bg.png"
+            L.background(loop.get("question", ""), size, loop_bg, p.font_path)
         for sc, dur in zip(scenes, durs):
             ov = work / f"title_{sc['idx']:02d}.png"
             qc = sc.get("quote_clip") or {}
@@ -333,6 +340,12 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             else:
                 vis = fetcher.fetch(sc, work / f"scene_{sc['idx']:02d}", dur)
             visuals.append(vis)
+            if loop:   # 글자는 질문 한 줄뿐: 출처·구독 버튼·화살표 없음 (출처는 설명란에)
+                clip = work / f"clip_{sc['idx']:02d}.mp4"
+                composer.render_scene(Path(vis["path"]), loop_bg, dur, clip, sc["idx"], size, p.fps,
+                                      kind=vis["kind"], band=loop_band, align_end=sc is scenes[-1])
+                clips.append(clip)
+                continue
             # 타이포그래피 카드는 화면 텍스트를 이미 크게 보여주므로 상단 타이틀 생략
             style_overlay(p.style, script.get("title", ""), sc.get("on_screen_text", ""), size, ov, p.font_path,
                           show_card=vis.get("kind") != "card")
@@ -374,20 +387,27 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             composer.concat_videos(clips, video_only)
         # 3) 자막 (한 덩어리가 두 장면에 걸치지 않게)
         from .subtitles import STYLE_SUB
-        cues = build_cues(words, min(p.subtitle_max_chars, STYLE_SUB.get(p.style, STYLE_SUB["classic"])[0]),
+        sub_style = "loop" if loop else p.style
+        cues = build_cues(words, min(p.subtitle_max_chars, STYLE_SUB.get(sub_style, STYLE_SUB["classic"])[0]),
                           breaks=starts[1:])
         write_srt(cues, out_dir / "subtitles.srt")
         ass = None
-        if p.burn_subtitles:
+        if p.burn_subtitles and (not loop or s.script.loop_subtitles):
             ass = work / "subtitles.ass"
             marks = None
             if hook:   # 자막 덩어리가 속한 장면의 강조어
                 import bisect
                 marks = [scenes[max(0, bisect.bisect_right(starts, c.start + 1e-3) - 1)].get("highlight", [])
                          for c in cues]
-            write_ass(cues, ass, family_name(p.font_path), size, style=p.style, marks=marks)
-        # 4) BGM
-        bgm_path, bgm_meta = make_bgm(ctx, script, total, work, mood=mood)
+            write_ass(cues, ass, family_name(p.font_path), size, style=sub_style, marks=marks)
+        # 4) BGM (🔁 루프는 끝에서 길게 줄어들지 않게 — 바로 처음으로 이어지도록)
+        fades = (s.bgm.fade_in_sec, s.bgm.fade_out_sec)
+        if loop:
+            s.bgm.fade_in_sec, s.bgm.fade_out_sec = 0.05, 0.25
+        try:
+            bgm_path, bgm_meta = make_bgm(ctx, script, total, work, mood=mood)
+        finally:
+            s.bgm.fade_in_sec, s.bgm.fade_out_sec = fades
         if bgm_path:
             shutil.copy(bgm_path, out_dir / "bgm.wav")
             shutil.copy(work / "bgm_meta.json", out_dir / "bgm_meta.json")
@@ -400,13 +420,13 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
         if xd:  # 전환마다 '휙'(음 없는 바람 소리) — 정점이 전환 한가운데보다 1프레임 뒤
             sfx_times = [round(t + xd / 2 + 1 / p.fps - 0.025, 3) for t in trans_times]
             composer.add_sfx(mix, sfx_times, "whoosh", gain_db=-14)
-        elif p.style in ("dynamic", "cartoon"):  # 장면 전환 효과음: 축구 '휙', 만화 '뽁'
+        elif p.style in ("dynamic", "cartoon") and not loop:  # 장면 전환 효과음: 축구 '휙', 만화 '뽁'
             composer.add_sfx(mix, starts[1:], "whoosh" if p.style == "dynamic" else "pop")
         # 5) 최종 합성
         final = out_dir / "final.mp4"
         font_file, _ = find_font(p.font_path)
         composer.finalize(video_only, mix, final, total, ass, font_file.parent, p.fps,
-                          progress_bar=p.style in ("dynamic", "frame"), size=size,
+                          progress_bar=p.style in ("dynamic", "frame") and not loop, size=size,
                           bar_color="0xE8323C" if p.style == "frame" else "0xFFD400",
                           bar_h=10 if p.style == "frame" else 14, loudness=float(ed.get("loudness", -14.0)))
         preview_only = any(v.get("preview_only") for v in visuals)
@@ -427,7 +447,8 @@ def produce_script(ctx, script_row: Script, tts=None, stock_search=None) -> Prod
             "made_for_kids": s.profile == "kids",   # 어린이용: YouTube '아동용' 표시 (COPPA)
             "category_id": youtube_category(s),
             "profile": s.profile,
-            "style": p.style,
+            "style": "loop" if loop else p.style,
+            "loop": loop or None,
             "preview_only": preview_only,
             "article_photos": {
                 "mode": p.article_images, "candidates": photo_candidates,
