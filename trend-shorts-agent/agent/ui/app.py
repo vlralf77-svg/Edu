@@ -383,6 +383,9 @@ elif page == PAGES[1]:
 # ================================================================ 만든 영상
 elif page == PAGES[2]:
     st.header("🎬 만든 영상")
+    if st.button("🔧 소리 끊김 검사·고치기 (YouTube 에서 소리가 중간에 끊기는 영상)",
+                 help="예전 버전으로 만든 영상 중 오디오에 3초씩 구멍이 난 것을 찾아, 화면은 그대로 두고 소리만 다시 붙입니다"):
+        start_job("fix-audio", ["fix-audio"])
     rows = session.execute(select(Production, Script, Topic).join(Script, Production.script_id == Script.id)
                            .join(Topic, Script.topic_id == Topic.id).order_by(Production.id.desc())).all()
     if not rows:

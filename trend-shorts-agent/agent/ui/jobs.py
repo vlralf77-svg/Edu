@@ -25,6 +25,7 @@ JOB_LABELS = {
     "quiz": "어린이 그림자 퀴즈 영상",
     "from-excel": "엑셀로 영상 만들기",
     "classic": "명화·고전 영화 하이라이트",
+    "fix-audio": "만든 영상 소리 끊김 검사·고치기",
     "anime-plan": "애니 잡학 기획표",
     "anime": "애니 잡학 쇼츠",
     "football-scan": "일본 경기 사진·영상 찾기",

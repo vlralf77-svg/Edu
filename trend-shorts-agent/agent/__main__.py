@@ -357,6 +357,19 @@ def schedule_uninstall():
     typer.echo(uninstall_schedule())
 
 
+@app.command("fix-audio")
+def fix_audio(check: bool = typer.Option(False, "--check", help="검사만 (고치지 않음)")):
+    """🔧 만든 영상의 '소리 끊김'(오디오 구멍) 검사·고치기 — 화면은 그대로, 소리만 다시 붙임"""
+    from .config import get_settings
+    from .production.repair import fix_all
+    res = fix_all(get_settings(), fix=not check)
+    bad = [r for r in res if r["status"] != "정상"]
+    for r in res:
+        typer.echo(f"#{r['id']} [{r['status']}] {r['title']}" + (f" (구멍 {r['hole']}초)" if r.get("hole") else "")
+                   + (" · 📤 이미 올린 영상 → 고친 파일로 다시 올리세요" if r.get("uploaded") and r["status"] == "고침" else ""))
+    typer.echo(f"\n검사 {len(res)}편 · 문제 {len(bad)}편")
+
+
 @app.command("setup-ffmpeg")
 def setup_ffmpeg(force: bool = typer.Option(False, "--force")):
     """FFmpeg 가 없으면 내려받아 tools/ffmpeg 에 설치 (Windows)"""

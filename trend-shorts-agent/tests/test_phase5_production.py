@@ -254,3 +254,62 @@ def test_edge_tts_word_timestamps(monkeypatch, tmp_path):
     assert seen["pitches"] == ["-4Hz"]
     assert [(w.text, w.start, w.end) for w in res.words] == [("안녕하세요", 0.1, 0.5), ("여러분", 0.6, 0.9)]
     assert 1.3 < res.duration < 1.7
+
+
+def test_normalize_loudness_without_loudnorm(tmp_path):
+    """음량 맞추기는 직접 (FFmpeg loudnorm 이 버전에 따라 3초씩 오디오를 빠뜨려 YouTube 에서 끊김)."""
+    import numpy as np
+    import soundfile as sf
+
+    from agent.production import composer
+    sr = 44100
+    t = np.arange(sr * 12) / sr
+    x = (0.05 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    x[sr * 4: sr * 6] = 0                          # 문장 사이 무음
+    x[sr * 8: sr * 8 + 400] = 0.99                 # 튀는 소리
+    src, dst = tmp_path / "in.wav", tmp_path / "out.wav"
+    sf.write(src, np.stack([x, x], axis=1), sr)
+    info = composer.normalize_loudness(src, dst, -15.0)
+    y, sr2 = sf.read(dst)
+    assert sr2 == sr and len(y) == len(x)                         # 샘플이 하나도 빠지지 않음
+    assert np.abs(y).max() <= 10 ** (-1.5 / 20) + 1e-3 and info["limited"]
+    assert abs(composer.measure_loudness(dst)["lufs"] - (-15.0)) < 1.5
+
+
+def test_validate_flags_audio_hole():
+    from agent.production.composer import validate
+    ok = {"duration": 30, "width": 1080, "height": 1920, "has_audio": True, "max_volume_db": -2,
+          "mean_volume_db": -20, "audio_max_packet": 0.023}
+    assert validate(ok, 60, (1080, 1920)) == []
+    assert "구멍" in validate({**ok, "audio_max_packet": 2.98}, 60, (1080, 1920))[0]
+
+
+def test_fix_audio_reattaches_sound(settings, tmp_path):
+    """🔧 소리 끊김 고치기: 구멍 난 영상 → 화면은 그대로, work/mix.wav 로 소리만 다시."""
+    import subprocess
+
+    import numpy as np
+    import soundfile as sf
+
+    from agent.models import Production, session_scope
+    from agent.production.repair import audio_hole, fix_all
+    d = tmp_path / "script_9"
+    (d / "work").mkdir(parents=True)
+    v = d / "final.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=108x192:r=30:d=8",
+                    "-f", "lavfi", "-i", "sine=f=440:d=6", "-filter_complex",
+                    "[1:a]asetpts='PTS+if(gte(T,3),2/TB,0)'[a]", "-map", "0:v", "-map", "[a]", "-c:v", "libx264",
+                    "-c:a", "aac", "-fps_mode", "passthrough", str(v)], check=True)
+    assert audio_hole(v) > 1.5
+    t = np.arange(44100 * 8) / 44100
+    sf.write(d / "work" / "mix.wav", np.stack([0.1 * np.sin(2 * np.pi * 330 * t)] * 2, axis=1), 44100)
+    with session_scope(settings.db_url) as ses:
+        ses.add(Production(script_id=999, status="uploaded", video_path=str(v)))
+        ses.commit()
+    res = fix_all(settings, fix=False)
+    assert [r["status"] for r in res if r["path"] == str(v)] == ["끊김 있음"]
+    res = fix_all(settings)
+    r = [r for r in res if r.get("path") == str(v)][0]
+    assert r["status"] == "고침" and r["uploaded"]
+    assert audio_hole(v) < 0.1 and (d / "final_소리끊김_원본.mp4").exists()
+    assert [r["status"] for r in fix_all(settings) if r.get("path") == str(v)] == ["정상"]

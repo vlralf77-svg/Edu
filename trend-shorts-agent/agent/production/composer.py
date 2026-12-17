@@ -302,6 +302,29 @@ def add_sfx(mix_path: Path, times: list[float], kind: str, gain_db: float = -10)
 
 
 # ---------------------------------------------------------------- 최종
+def normalize_loudness(src: Path, dst: Path, target_lufs: float = -14.0, ceiling_db: float = -1.5) -> dict:
+    """음량 맞추기를 FFmpeg loudnorm 대신 직접: 통합 음량을 재서 한 번에 키우고/줄이고, 넘치는 곳만 살짝 누른다.
+    (loudnorm 은 3초 단위로 처리해서, FFmpeg 버전에 따라 오디오 중간 3초가 통째로 빠진 영상이 나왔다 —
+     PC 플레이어는 이어서 틀어 모르지만 YouTube 에서는 그 자리가 무음으로 끊김)"""
+    data, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    m = measure_loudness(src)
+    gain_db = (target_lufs - m["lufs"]) if m.get("lufs") is not None else 0.0
+    gain_db = max(min(gain_db, 20.0), -20.0)
+    data = data * np.float32(10 ** (gain_db / 20))
+    ceil = np.float32(10 ** (ceiling_db / 20))
+    # 넘치는 곳만 부드럽게 누르기 (10ms 덩어리별 감쇠량 → 이웃 덩어리와 최소값 → 샘플마다 이어지게)
+    blk = max(int(sr * 0.01), 1)
+    n = len(data)
+    nb = -(-n // blk)
+    peaks = np.abs(np.pad(data, ((0, nb * blk - n), (0, 0)))).max(axis=1).reshape(nb, blk).max(axis=1)
+    g = np.minimum(1.0, ceil / np.maximum(peaks, 1e-9))
+    g = np.minimum(g, np.minimum(np.r_[g[1:], 1.0], np.r_[1.0, g[:-1]]))
+    env = np.interp(np.arange(n), np.arange(nb) * blk + blk / 2, g).astype(np.float32)
+    data = np.clip(data * env[:, None], -ceil, ceil)
+    sf.write(str(dst), data, sr, subtype="PCM_16")
+    return {"measured_lufs": m.get("lufs"), "gain_db": round(gain_db, 2), "limited": bool((g < 1).any())}
+
+
 def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None, fonts_dir: Path | None,
              fps: int = 30, progress_bar: bool = False, size: tuple[int, int] = (1080, 1920),
              bar_color: str = "0xFFD400", bar_h: int = 14, loudness: float = -14.0) -> None:
@@ -312,11 +335,13 @@ def finalize(video: Path, audio: Path, out: Path, total: float, ass: Path | None
     if progress_bar:  # 화면 맨 아래 노란 진행 막대 (왼쪽에서 오른쪽으로 차오름)
         video_fc = (f"[0:v]{vf}[v0];color=c={bar_color}:s={size[0]}x{bar_h}:r={fps}[bar];"
                     f"[v0][bar]overlay=x='-W+W*t/{max(total, 0.1):.3f}':y=H-{bar_h}:shortest=1,format=yuv420p[v]")
-    run_ffmpeg(["-i", str(video), "-i", str(audio), "-filter_complex",
-                f"{video_fc};[1:a]loudnorm=I={loudness}:TP=-1.5:LRA=11,aresample={SR}[a]",
-                "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-r", str(fps),
+    norm = Path(out).with_name(Path(out).stem + "_audio.wav")
+    normalize_loudness(Path(audio), norm, loudness)
+    run_ffmpeg(["-i", str(video), "-i", str(norm), "-filter_complex", video_fc,
+                "-map", "[v]", "-map", "1:a", "-t", f"{total:.3f}", "-r", str(fps), "-ar", str(SR),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
                 "-movflags", "+faststart", str(out)])
+    norm.unlink(missing_ok=True)
 
 
 def probe(path: Path) -> dict:
@@ -330,7 +355,13 @@ def probe(path: Path) -> dict:
                    "-"]).stderr
     mx = re.search(r"max_volume: (-?[\d.]+) dB", vd)
     mean = re.search(r"mean_volume: (-?[\d.]+) dB", vd)
-    return {"duration": float(data["format"]["duration"]), "width": v.get("width"), "height": v.get("height"),
+    gap = 0.0
+    if has_audio:   # 오디오 구멍: 패킷 하나가 비정상적으로 김 (보통 0.023초) → YouTube 에서 그만큼 소리가 끊김
+        pk = run_text([tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries",
+                       "packet=duration_time", "-of", "csv=p=0", str(path)]).stdout
+        gap = max((float(x) for x in pk.split() if re.fullmatch(r"[\d.]+", x)), default=0.0)
+    return {"audio_max_packet": gap,
+            "duration": float(data["format"]["duration"]), "width": v.get("width"), "height": v.get("height"),
             "has_audio": has_audio, "max_volume_db": float(mx.group(1)) if mx else None,
             "mean_volume_db": float(mean.group(1)) if mean else None}
 
@@ -343,6 +374,8 @@ def validate(info: dict, max_seconds: float, size: tuple[int, int]) -> list[str]
         errs.append(f"해상도 {info['width']}x{info['height']} != {size[0]}x{size[1]}")
     if not info["has_audio"]:
         errs.append("오디오 없음")
+    elif info.get("audio_max_packet", 0) > 0.2:
+        errs.append(f"오디오 중간에 {info['audio_max_packet']:.1f}초 구멍 (YouTube 에서 소리가 끊김)")
     elif info["max_volume_db"] is None or info["max_volume_db"] > 0.0:
         errs.append(f"오디오 클리핑 의심 (peak {info['max_volume_db']} dB)")
     elif info["mean_volume_db"] is not None and info["mean_volume_db"] < -50:
