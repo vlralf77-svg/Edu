@@ -1,5 +1,6 @@
 """Phase 5: 자막, 덕킹, 비주얼 대체, 전체 제작 (dummy TTS + 생성 비주얼 + 생성 BGM)."""
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -71,7 +72,7 @@ def test_validate_detects_problems():
     ok = {"duration": 58, "width": 1080, "height": 1920, "has_audio": True, "max_volume_db": -1.2,
           "mean_volume_db": -20}
     assert validate(ok, 60, (1080, 1920)) == []
-    assert validate({**ok, "duration": 61}, 60, (1080, 1920))
+    assert validate({**ok, "duration": 181}, 60, (1080, 1920))     # Shorts 최대 3분 넘음 (61초는 허용)
     assert validate({**ok, "width": 720}, 60, (1080, 1920))
     assert validate({**ok, "max_volume_db": 0.5}, 60, (1080, 1920))
 
@@ -313,3 +314,40 @@ def test_fix_audio_reattaches_sound(settings, tmp_path):
     assert r["status"] == "고침" and r["uploaded"]
     assert audio_hole(v) < 0.1 and (d / "final_소리끊김_원본.mp4").exists()
     assert [r["status"] for r in fix_all(settings) if r.get("path") == str(v)] == ["정상"]
+
+
+def test_rare_colorspace_source_is_normalized(tmp_path, monkeypatch):
+    """최신 FFmpeg: ycgco 로 표시된 소스 영상은 변환 실패 → 그 소스만 bt709 로 바꿔 다시 시도."""
+    import subprocess
+
+    from agent.production import composer
+    src = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=160x120:d=1", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-bsf:v", "h264_metadata=matrix_coefficients=8", str(src)], check=True)
+    assert composer.color_space(src) == "ycgco"
+    fixed = composer._fix_color_inputs(["-ss", "0", "-i", str(src), "-vf", "scale=80:60", "out.mp4"])
+    assert fixed[3].endswith("clip_bt709.mp4") and composer.color_space(Path(fixed[3])) == "bt709"
+    assert fixed[:3] == ["-ss", "0", "-i"] and fixed[4:] == ["-vf", "scale=80:60", "out.mp4"]
+
+    calls = []
+
+    class P:
+        def __init__(self, rc, err=""):
+            self.returncode, self.stderr = rc, err
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return P(1, "Impossible to convert ... Color spaces:\n src: ycgco") if len(calls) == 1 else P(0)
+    monkeypatch.setattr("agent.tools.run_text", fake_run)
+    monkeypatch.setattr(composer, "_fix_color_inputs", lambda a: [x.replace("clip.mp4", "clip_bt709.mp4") for x in a])
+    composer.run_ffmpeg(["-i", str(src), "out.mp4"])
+    assert len(calls) == 2 and calls[1][-2].endswith("clip_bt709.mp4")
+
+
+def test_slightly_long_video_is_allowed():
+    """목표 60초를 조금 넘어도(61초) 실패하지 않음 — Shorts 는 3분까지."""
+    from agent.production.composer import validate
+    ok = {"width": 1080, "height": 1920, "has_audio": True, "max_volume_db": -2, "mean_volume_db": -20,
+          "audio_max_packet": 0.023}
+    assert validate({**ok, "duration": 61.13}, 60, (1080, 1920)) == []
+    assert "길이 초과" in validate({**ok, "duration": 181}, 60, (1080, 1920))[0]

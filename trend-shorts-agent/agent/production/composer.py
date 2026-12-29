@@ -18,8 +18,52 @@ SR = 44100
 def run_ffmpeg(args: list[str]) -> None:
     from ..tools import run_text, tool
     proc = run_text([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", *args])
+    if proc.returncode != 0 and "Color spaces" in (proc.stderr or ""):
+        # 최신 FFmpeg 는 드문 색 공간(ycgco 등)으로 표시된 영상을 변환하지 못함 → 그 소스만 표준(bt709)으로 바꿔 다시
+        fixed = _fix_color_inputs(args)
+        if fixed != args:
+            log.warning("소스 영상의 색 공간 표시를 표준(bt709)으로 바꿔 다시 시도합니다")
+            proc = run_text([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", *fixed])
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg 실패: {proc.stderr[-1500:]}")
+
+
+# 최신 FFmpeg 의 크기·형식 변환(swscale)이 받아들이는 색 공간
+OK_COLORSPACES = {"", "unknown", "gbr", "bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc"}
+
+
+def color_space(path: Path) -> str:
+    from ..tools import run_text, tool
+    out = run_text([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space",
+                    "-of", "csv=p=0", str(path)]).stdout or ""
+    return out.strip().split(",")[0].strip()
+
+
+def normalize_colors(src: Path) -> Path:
+    """색 공간 표시만 bt709 로 바꾼 사본 (한 번 만들면 다시 씀). 원래 소리는 쓰지 않으므로 뺌."""
+    from ..tools import run_text, tool
+    image = src.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff")
+    dst = src.with_name(f"{src.stem}_bt709{'.png' if image else '.mp4'}")
+    if dst.exists() and dst.stat().st_size > 0:
+        return dst
+    enc = [] if image else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-an"]
+    proc = run_text([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vf",
+                     "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709", *enc, str(dst)])
+    if proc.returncode != 0:
+        dst.unlink(missing_ok=True)
+        raise RuntimeError(f"ffmpeg 실패 (색 공간 바꾸기): {proc.stderr[-800:]}")
+    return dst
+
+
+def _fix_color_inputs(args: list[str]) -> list[str]:
+    out = list(args)
+    for i, a in enumerate(args[:-1]):
+        if a != "-i":
+            continue
+        p = Path(args[i + 1])
+        if p.is_file() and color_space(p) not in OK_COLORSPACES:
+            out[i + 1] = str(normalize_colors(p))
+    return out
 
 
 # ---------------------------------------------------------------- 영상
@@ -366,10 +410,16 @@ def probe(path: Path) -> dict:
             "mean_volume_db": float(mean.group(1)) if mean else None}
 
 
+SHORTS_MAX_SECONDS = 180   # YouTube Shorts 최대 길이 (2024년 10월부터 3분)
+
+
 def validate(info: dict, max_seconds: float, size: tuple[int, int]) -> list[str]:
+    """max_seconds(목표 길이)를 조금 넘는 건 경고만 — Shorts 는 3분까지 올라가므로 그보다 길 때만 실패."""
     errs = []
-    if info["duration"] > max_seconds + 0.05:
-        errs.append(f"길이 초과 {info['duration']:.2f}s > {max_seconds}s")
+    if info["duration"] > SHORTS_MAX_SECONDS + 0.05:
+        errs.append(f"길이 초과 {info['duration']:.2f}s > {SHORTS_MAX_SECONDS}s (YouTube Shorts 최대 3분)")
+    elif info["duration"] > max_seconds + 0.05:
+        log.warning("목표 길이보다 김 %.2fs > %ss — Shorts 는 3분까지 되므로 그대로 둡니다", info["duration"], max_seconds)
     if (info["width"], info["height"]) != tuple(size):
         errs.append(f"해상도 {info['width']}x{info['height']} != {size[0]}x{size[1]}")
     if not info["has_audio"]:
