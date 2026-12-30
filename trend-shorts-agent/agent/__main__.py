@@ -35,18 +35,50 @@ def run_daily(run: Optional[str] = RunOpt, force: bool = ForceOpt,
               new: bool = typer.Option(False, "--new", help="같은 날 새로 한 번 더 (새 트렌드 수집, 앞에서 쓴 영상 제외)"),
               kids: bool = typer.Option(False, "--kids", help="🧒 어린이용 (어린이에게 맞는 영상만 수집·대본)"),
               soccer: bool = typer.Option(False, "--soccer", help="⚽ 축구 (축구 관련 영상만 수집·대본)"),
-              japan: bool = typer.Option(False, "--japan", help="🇯🇵 일본 (일본 인기 영상 수집 → 일본어 대본·자막·음성)")):
-    """1~6단계 전체 (수집→클러스터→조사→대본→팩트체크→후보 리스트). 제작은 승인 대기."""
+              japan: bool = typer.Option(False, "--japan", help="🇯🇵 일본 (일본 인기 영상 수집 → 일본어 대본·자막·음성)"),
+              auto: bool = typer.Option(False, "--auto", help="🚀 한 번에: 자동 승인 → 제작 → YouTube 비공개 업로드까지")):
+    """1~6단계 전체 (수집→클러스터→조사→대본→팩트체크→후보 리스트). 제작은 승인 대기.
+    --auto: 이번 한 번만 사람 검토 없이 상위 N개 자동 승인 → 제작 → 비공개 업로드 (설정은 바꾸지 않음)."""
     from .pipeline import next_batch, run_daily as _run
+    st = get_settings()
     if new or kids or soccer or japan:
-        run = next_batch(get_settings(), profile="kids" if kids else "soccer" if soccer else "japan" if japan
+        run = next_batch(st, profile="kids" if kids else "soccer" if soccer else "japan" if japan
                          else "general")
         typer.echo(f"새 실행: {run}")
-    d = _run(run, force)
-    summary = get_settings().data_dir / "runs" / d / "summary.txt"
+    if auto:
+        st.review.require_approval = False
+        st.publish.auto_upload = True
+        st.publish.privacy = "private"
+        typer.echo(f"🚀 한 번에 모드: 상위 {st.review.auto_produce_top_n}개 자동 승인 → 제작 → 비공개 업로드 "
+                   f"(하루 최대 {st.publish.max_uploads_per_day}개)")
+    d = _run(run, force, settings=st)
+    summary = st.data_dir / "runs" / d / "summary.txt"
     if summary.exists():
         typer.echo("\n" + summary.read_text(encoding="utf-8"))
     typer.echo(f"\n후보 목록: data/runs/{d}/shortlist.md")
+    if auto:
+        _echo_run_results(st, d)
+
+
+def _echo_run_results(st, run_date: str) -> None:
+    """🚀 한 번에 모드 결과: 이번 실행에서 만든 영상·업로드 링크."""
+    from .models import Production, Run, Script, Topic, session_scope
+    ses = session_scope(st.db_url)
+    rows = (ses.query(Production, Script).join(Script, Production.script_id == Script.id)
+            .join(Topic, Script.topic_id == Topic.id).join(Run, Topic.run_id == Run.id)
+            .filter(Run.date == run_date).order_by(Production.id).all())
+    if not rows:
+        typer.echo("\n⚠️ 만든 영상이 없습니다 — 자동 승인된 대본이 없었습니다 (리스크 표시가 붙은 대본은 자동 승인하지 않음). "
+                   "✅ 후보 검토에서 직접 승인해 주세요.")
+    for prod, script in rows:
+        t = (script.json or {}).get("title", "")
+        if prod.youtube_id:
+            typer.echo(f"📤 비공개 업로드: {t} https://youtu.be/{prod.youtube_id} — YouTube Studio 에서 확인 후 공개하세요")
+        elif prod.status == "produced":
+            typer.echo(f"🎬 제작됨 (업로드 안 됨 — 위 로그의 이유 확인): {t}")
+        else:
+            typer.echo(f"⚠️ 제작 실패: {t} — {prod.error or prod.status}")
+    ses.close()
 
 
 @app.command()

@@ -123,3 +123,27 @@ def test_full_auto_end_to_end(settings, yt_transport, monkeypatch):
     prods = s.query(Production).all()
     assert len(prods) == 1 and prods[0].status == "uploaded" and prods[0].youtube_id == "AUTO1"
     assert uploaded and uploaded[0].endswith("final.mp4")
+
+
+def test_run_daily_auto_flag_one_shot(settings, monkeypatch):
+    """🚀 업로드까지 한 번에: 이번 실행만 자동 승인·제작·비공개 업로드 (저장된 설정은 그대로)."""
+    from typer.testing import CliRunner
+
+    from agent.__main__ import app
+    settings.publish.privacy = "public"
+    seen = {}
+
+    def fake_run(run, force, settings=None):
+        seen.update(approval=settings.review.require_approval, up=settings.publish.auto_upload,
+                    privacy=settings.publish.privacy, run=run)
+        return "2026-12-30-japan"
+    monkeypatch.setattr("agent.__main__.get_settings", lambda: settings.model_copy(deep=True))
+    monkeypatch.setattr("agent.pipeline.run_daily", fake_run)
+    monkeypatch.setattr("agent.pipeline.next_batch", lambda s, profile="": f"2026-12-30-{profile}")
+    res = CliRunner().invoke(app, ["run-daily", "--japan", "--auto"])
+    assert res.exit_code == 0, res.output
+    assert seen == {"approval": False, "up": True, "privacy": "private", "run": "2026-12-30-japan"}
+    assert "만든 영상이 없습니다" in res.output                   # 자동 승인된 대본이 없을 때 안내
+    assert settings.review.require_approval and not settings.publish.auto_upload   # 원래 설정은 그대로
+    res = CliRunner().invoke(app, ["run-daily", "--japan"])
+    assert seen["approval"] is True and seen["up"] is False                       # 스위치 끄면 예전처럼 검토 대기

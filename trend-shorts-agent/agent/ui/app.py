@@ -98,18 +98,28 @@ if page == PAGES[0]:
               help=f"하루 상한 ${settings.budget.max_daily_cost_usd}")
 
     st.subheader("할 일")
+    from agent.publish.youtube_upload import token_path as _yt_token
+    one_shot = st.toggle("🚀 업로드까지 한 번에 (수집 → 대본 → 자동 승인 → 제작 → YouTube **비공개** 업로드)",
+                         key="one_shot",
+                         help=f"아래 분석 버튼을 누르면 사람 검토 없이 상위 {settings.review.auto_produce_top_n}개를 자동 승인해 "
+                              "영상까지 만들고 비공개로 올립니다 (리스크 표시가 붙은 대본은 제외). 설정은 바뀌지 않습니다. "
+                              "올라간 영상은 YouTube Studio 에서 확인 후 공개로 바꾸세요")
+    if one_shot and not _yt_token().exists():
+        st.warning("YouTube 계정이 아직 연결되지 않았습니다 — 영상은 만들어지지만 업로드는 안 됩니다 "
+                   "(⚙️ 설정 ▸ 자동 업로드 설정 방법)")
+    auto_flag = ["--auto"] if one_shot else []
     b1, b2, b3 = st.columns(3)
     finished = run is not None and run.status == "pending_review" and not run.error
     if finished:
         if b1.button("① 🔄 새로 한 번 더 (새 트렌드 수집)", type="primary", use_container_width=True,
                      help="오늘 앞에서 다룬 영상은 빼고 새로 수집 → 새 주제·대본을 만듭니다"):
-            start_job("run-daily", ["run-daily", "--new"])
+            start_job("run-daily", ["run-daily", "--new", *auto_flag])
     elif b1.button("① 오늘 트렌드 분석 " + ("이어서 하기" if run else "시작"), type="primary",
                    use_container_width=True, help="YouTube 인기 영상 수집 → 주제 묶기 → 웹 조사 → 대본 작성 → 팩트체크"):
-        start_job("run-daily", ["run-daily"] + (["--run", run.date] if run else []))
+        start_job("run-daily", ["run-daily", *auto_flag] + (["--run", run.date] if run else []))
     if b2.button("🧒 어린이용 영상 만들기", use_container_width=True,
                  help="동물·과학·공룡·우주 등 어린이에게 좋은 인기 영상만 모아 쉬운 말로 대본을 씁니다 (아동용으로 표시)"):
-        start_job("run-daily", ["run-daily", "--kids"])
+        start_job("run-daily", ["run-daily", "--kids", *auto_flag])
     cartoon = b2.toggle("🎨 만화 스타일", value=settings.kids.style == "cartoon",
                         help="만화·애니메이션 클립과 일러스트, 만화 필터, 말풍선 자막으로 만듭니다 (어린이용 영상 제작 시 적용)")
     if cartoon != (settings.kids.style == "cartoon"):
@@ -118,11 +128,11 @@ if page == PAGES[0]:
     if b2.button("⚽ 축구 숏츠 만들기", use_container_width=True,
                  help="축구 인기 영상만 모아 결과·기록·이적 소식으로 30~40초 대본 → 상단 제목 띠, 큰 단어 자막(숫자 노란 강조), "
                       "핵심 숫자 카드, 흔들림·'휙' 효과음, 진행 막대 (실제 경기 영상은 저작권 때문에 사용 안 함)"):
-        start_job("run-daily", ["run-daily", "--soccer"])
+        start_job("run-daily", ["run-daily", "--soccer", *auto_flag])
     if b2.button("🇯🇵 일본 숏츠 만들기 (일본어)", use_container_width=True,
                  help="일본 YouTube 인기 영상 수집 → 일본 뉴스로 조사 → 일본어 대본·일본어 자막·일본어 음성(Nanami)으로 제작. "
                       "검토 화면에는 한국어 제목·요약이 함께 나옵니다"):
-        start_job("run-daily", ["run-daily", "--japan"])
+        start_job("run-daily", ["run-daily", "--japan", *auto_flag])
     st.caption("② 분석이 끝나면 **✅ 후보 검토** 메뉴에서 승인 → ③ 제작")
     if b3.button(f"③ 승인된 영상 {len(approved)}개 제작", use_container_width=True, disabled=not approved):
         start_job("produce", ["produce", "--approved"])
